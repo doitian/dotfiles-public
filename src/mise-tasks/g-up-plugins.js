@@ -10,12 +10,25 @@ export function claudePluginEnv(env = process.env) {
   return { ...env, CLAUDE_CODE_PLUGIN_PREFER_HTTPS: "1" };
 }
 
+export function updatablePlugins(plugins) {
+  return plugins.filter((p) => p.scope === "user" && !p.id?.endsWith("@builtin"));
+}
+
+export function isMissingPluginError(err) {
+  return /Plugin "[^"]+" not found/.test(err?.stderr?.toString() || err?.message || "");
+}
+
 async function updateClaude() {
   const env = claudePluginEnv();
   await $`claude plugin marketplace update`.env(env);
   const plugins = JSON.parse(await $`claude plugin list --json`.env(env).text());
-  for (const plugin of plugins.filter((p) => p.scope === "user")) {
-    await $`claude plugin update ${plugin.id}`.env(env);
+  for (const plugin of updatablePlugins(plugins)) {
+    try {
+      await $`claude plugin update ${plugin.id}`.env(env);
+    } catch (err) {
+      if (!isMissingPluginError(err)) throw err;
+      console.error(`skipping missing plugin ${plugin.id}`);
+    }
   }
 }
 

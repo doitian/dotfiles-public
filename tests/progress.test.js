@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { updatePlan as linuxPlan } from "../src/mise-tasks/g-up-all-linux.js";
-import { claudePluginEnv, pluginCommands } from "../src/mise-tasks/g-up-plugins.js";
+import { claudePluginEnv, isMissingPluginError, pluginCommands, updatablePlugins } from "../src/mise-tasks/g-up-plugins.js";
 import { updatePlan as windowsPlan } from "../src/mise-tasks/g-up-all-windows.js";
 import { parseInvocation, run as runOscProgress } from "../src/osc-progress.js";
 import {
@@ -158,6 +158,26 @@ test("plugin updates follow pi, opencode, then claude", () => {
 
 test("claude plugin updates prefer HTTPS to skip the SSH pinentry probe", () => {
   expect(claudePluginEnv({ FOO: "bar" })).toEqual({ FOO: "bar", CLAUDE_CODE_PLUGIN_PREFER_HTTPS: "1" });
+});
+
+test("claude plugin updates skip bundled and project-scope plugins", () => {
+  const plugins = [
+    { id: "cc-plugin-verbs@builtin", scope: "user" },
+    { id: "pyright-lsp@claude-plugins-official", scope: "user" },
+    { id: "compound-engineering@compound-engineering-plugin", scope: "local" },
+  ];
+  expect(updatablePlugins(plugins).map((p) => p.id)).toEqual(["pyright-lsp@claude-plugins-official"]);
+});
+
+test("claude plugin updates tolerate plugins that no longer exist", () => {
+  const missing = Object.assign(new Error("exit 1"), {
+    stderr: Buffer.from('✘ Failed to update plugin "cc-plugin-agents-md@builtin": Plugin "cc-plugin-agents-md" not found'),
+  });
+  expect(isMissingPluginError(missing)).toBe(true);
+  expect(isMissingPluginError(new Error("network unreachable"))).toBe(false);
+  expect(isMissingPluginError(undefined)).toBe(false);
+  expect(isMissingPluginError(Object.assign(new Error("exit 1"), { stderr: Buffer.from("remote: Repository not found") }))).toBe(false);
+  expect(isMissingPluginError(Object.assign(new Error("exit 1"), { stderr: Buffer.from("claude: command not found") }))).toBe(false);
 });
 
 test("osc-progress parses a step fraction and clears with no arguments", async () => {
