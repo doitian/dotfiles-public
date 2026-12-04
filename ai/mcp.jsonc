@@ -23,6 +23,10 @@
         "type": "remote",
         "url": "https://flomoapp.com/mcp",
       },
+      "raindrop": {
+        "type": "remote",
+        "url": "https://api.raindrop.io/rest/v2/ai/mcp",
+      },
     },
   },
 }
