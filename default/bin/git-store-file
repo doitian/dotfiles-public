@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Store files to a remote git branch without affecting your current working state."""
 
+from __future__ import annotations
+
 import argparse
 import os
 import subprocess
@@ -354,4 +356,10 @@ Examples:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except subprocess.CalledProcessError as exc:
+        print(f"error: {' '.join(exc.cmd)} exited with {exc.returncode}", file=sys.stderr)
+        if exc.stderr:
+            print(exc.stderr.rstrip(), file=sys.stderr)
+        sys.exit(exc.returncode)
