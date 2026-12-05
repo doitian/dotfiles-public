@@ -9,7 +9,7 @@ depends = ["pre-commit:*"]
 
 [tasks.build]
 alias = "default"
-run = ["bun install", "bun run build"]
+run = ["bun install", "bun run build", "rm -f .*.bun-build"]
 sources = [
   "package.json",
   "bun.lock",
@@ -21,7 +21,7 @@ sources = [
 outputs = ["dist/**"]
 
 [tasks.clean]
-run = "rm -rf dist"
+run = "rm -rf dist .*.bun-build"
 
 [tasks.update-skills]
 description = "Update AI skills"

@@ -8,3 +8,4 @@
 /src/lib/dn-windows/obj/
 node_modules
 private-snippets.code-snippets
+*.bun-build
