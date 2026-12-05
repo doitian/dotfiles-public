@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 /**
- * gopass + fzf/rofi. Port of default/bin/fpass.
+ * gopass + fzf/choose/rofi. Port of default/bin/fpass.
  */
 import { $ } from "bun";
 import { ensureGpgTty } from "./lib/env.js";
@@ -8,10 +8,12 @@ import { fzf } from "./lib/fzf.js";
 import { spawnOrExit } from "./lib/shell.js";
 
 const args = process.argv.slice(2);
-const isRofi = args[0] === "--rofi";
-const isCpi = args[0] === "cpi";
-const isShowCi = args[0] === "show" && args[1] === "-ci";
-const rest = isRofi ? args.slice(1) : args;
+const isChooseGui = args[0] === "--choose-gui";
+const argv = isChooseGui ? args.slice(1) : args;
+const isRofi = argv[0] === "--rofi";
+const isCpi = argv[0] === "cpi";
+const isShowCi = argv[0] === "show" && argv[1] === "-ci";
+const rest = isRofi ? argv.slice(1) : argv;
 
 function copyFieldLoop(entry, fields) {
   return new Promise((resolve) => {
@@ -106,8 +108,24 @@ function copyFieldLoop(entry, fields) {
   });
 }
 
+async function chooseGui(list) {
+  const proc = Bun.spawn(["choose"], {
+    stdin: new Blob([list]),
+    stdout: "pipe",
+    stderr: "inherit",
+    env: process.env,
+  });
+  const [code, stdout] = await Promise.all([
+    proc.exited,
+    new Response(proc.stdout).text(),
+  ]);
+  return { code, stdout };
+}
+
 async function fzfSelect(list) {
-  const { code, stdout } = await fzf([], list);
+  const { code, stdout } = isChooseGui
+    ? await chooseGui(list)
+    : await fzf([], list);
   return { code, selected: stdout.trim().split("\n")[0] };
 }
 
@@ -170,12 +188,20 @@ async function main() {
   const listR = await $`gopass list -f`.quiet().nothrow();
   if (listR.exitCode !== 0) process.exit(listR.exitCode);
   const list = { stdout: (listR.stdout?.toString() ?? "").trim() };
-  const { code: fzfCode, selected: fzfSelected } = await fzfSelect(list.stdout);
-  if (fzfCode !== 0 || !fzfSelected) process.exit(fzfCode ?? 1);
-  const entry = fzfSelected;
+  const { code: chooserCode, selected: chooserSelected } = await fzfSelect(
+    list.stdout,
+  );
+  if (chooserCode !== 0 || !chooserSelected) process.exit(chooserCode || 1);
+  const entry = chooserSelected;
+  // The `choose` GUI has no terminal left to show output in, so copy by default
+  // unless the caller passed an explicit gopass command.
+  const cmd =
+    isChooseGui && rest.length === 0
+      ? ["gopass", "show", "-c", entry]
+      : ["gopass", ...rest, entry];
   // Inherit the terminal instead of Bun Shell's pipes so interactive
   // subcommands like `edit` can launch a full-screen editor.
-  await spawnOrExit(...["gopass", ...rest, entry].filter(Boolean));
+  await spawnOrExit(...cmd);
 }
 
 main();
