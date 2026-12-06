@@ -22,7 +22,12 @@ export REMEMBER_PATH="${REMEMBER_PATH:-$PATH}"
 export GOPATH="$HOME/codebase/gopath"
 HOMEBREW_PREFIX=/home/linuxbrew/.linuxbrew
 PATH_SECTION_A="$HOME/.dotfiles/repos/public/dist:$HOME/bin"
-PATH_SECTION_B="$HOME/.local/share/mbx/bin:$HOME/.cargo/bin:$GOPATH/bin:$HOME/.local/bin:$HOME/.bun/bin:$HOME/.local/share/nvim/mason/bin"
+if [[ "$OSTYPE" == "darwin"* ]]; then
+  MBX_BIN="$HOME/Library/Application Support/mbx/bin"
+else
+  MBX_BIN="$HOME/.local/share/mbx/bin"
+fi
+PATH_SECTION_B="$MBX_BIN:$HOME/.cargo/bin:$GOPATH/bin:$HOME/.local/bin:$HOME/.bun/bin:$HOME/.local/share/nvim/mason/bin"
 if [[ "$OSTYPE" == "linux"* && -O "$HOMEBREW_PREFIX/bin/brew" ]]; then
   export HOMEBREW_CELLAR="$HOMEBREW_PREFIX/Cellar"
   export HOMEBREW_REPOSITORY="$HOMEBREW_PREFIX/Homebrew"
@@ -37,7 +42,7 @@ if [ -z "${WSL_DISTRO_NAME:-}" ]; then
 else
   export PATH="$PATH_SECTION_A:/bin:/usr/bin:/usr/local/bin:$PATH_SECTION_B:$REMEMBER_PATH"
 fi
-unset PATH_SECTION_A
+unset PATH_SECTION_A MBX_BIN
 unset PATH_SECTION_B
 
 # lang
