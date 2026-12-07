@@ -20,7 +20,6 @@ export REMEMBER_PATH="${REMEMBER_PATH:-$PATH}"
 
 # path
 export GOPATH="$HOME/codebase/gopath"
-HOMEBREW_PREFIX=/home/linuxbrew/.linuxbrew
 PATH_SECTION_A="$HOME/.dotfiles/repos/public/dist:$HOME/bin"
 if [[ "$OSTYPE" == "darwin"* ]]; then
   MBX_BIN="$HOME/Library/Application Support/mbx/bin"
@@ -28,6 +27,7 @@ else
   MBX_BIN="$HOME/.local/share/mbx/bin"
 fi
 PATH_SECTION_B="$MBX_BIN:$HOME/.cargo/bin:$GOPATH/bin:$HOME/.local/bin:$HOME/.bun/bin:$HOME/.local/share/nvim/mason/bin"
+HOMEBREW_PREFIX=/home/linuxbrew/.linuxbrew
 if [[ "$OSTYPE" == "linux"* && -O "$HOMEBREW_PREFIX/bin/brew" ]]; then
   export HOMEBREW_CELLAR="$HOMEBREW_PREFIX/Cellar"
   export HOMEBREW_REPOSITORY="$HOMEBREW_PREFIX/Homebrew"
