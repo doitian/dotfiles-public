@@ -24,9 +24,9 @@ PATH_SECTION_A="$HOME/.dotfiles/repos/public/dist:$HOME/bin"
 if [[ "$OSTYPE" == "darwin"* ]]; then
   MBX_BIN="$HOME/Library/Application Support/mbx/bin:/opt/homebrew/opt/rustup/bin"
 else
-  MBX_BIN="$HOME/.local/share/mbx/bin:$HOME/.cargo/bin"
+  MBX_BIN="$HOME/.local/share/mbx/bin"
 fi
-PATH_SECTION_B="$MBX_BIN:$GOPATH/bin:$HOME/.local/bin:$HOME/.bun/bin:$HOME/.local/share/nvim/mason/bin"
+PATH_SECTION_B="$MBX_BIN:$GOPATH/bin:$HOME/.cargo/bin:$HOME/.local/bin:$HOME/.bun/bin:$HOME/.local/share/nvim/mason/bin"
 HOMEBREW_PREFIX=/home/linuxbrew/.linuxbrew
 if [[ "$OSTYPE" == "linux"* && -O "$HOMEBREW_PREFIX/bin/brew" ]]; then
   export HOMEBREW_CELLAR="$HOMEBREW_PREFIX/Cellar"
