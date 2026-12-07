@@ -9,8 +9,6 @@
 .conform.*
 .env
 .git
-.gitnexus/
-.gitnexusrc
 .harper-dictionary.txt
 .lazy.lua
 .mise-auto
