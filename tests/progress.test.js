@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { updatePlan as linuxPlan } from "../src/mise-tasks/g-up-all-linux.js";
+import { updatePlan as macosPlan } from "../src/mise-tasks/g-up-all-macos.js";
 import { claudePluginEnv, isMissingPluginError, pluginCommands, updatablePlugins } from "../src/mise-tasks/g-up-plugins.js";
 import { updatePlan as windowsPlan } from "../src/mise-tasks/g-up-all-windows.js";
 import { parseInvocation, run as runOscProgress } from "../src/osc-progress.js";
@@ -141,6 +142,16 @@ test("linux updater plans only the package managers that exist", () => {
 
 test("paru replaces pacman in the linux updater", () => {
   expect(linuxPlan((cmd) => cmd === "paru" || cmd === "pacman").map((step) => step.args)).toEqual([["paru", "-Syu"]]);
+});
+
+test("macos updater plans brew, mas, and the shared tool steps", () => {
+  expect(macosPlan((cmd) => ["brew", "mas", "uv", "pi"].includes(cmd)).map((step) => step.args)).toEqual([
+    ["brew", "update"],
+    ["brew", "upgrade", "-y"],
+    ["mas", "upgrade"],
+    ["mise", "run", "g:up:uv"],
+    ["mise", "run", "g:up:plugins"],
+  ]);
 });
 
 test("windows updater plans scoop and the shared tool steps", () => {

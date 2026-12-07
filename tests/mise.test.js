@@ -7,6 +7,7 @@ import { createMiseSandbox, globalConfig } from "./helpers/mise.js";
 const tasks = Bun.TOML.parse(await Bun.file(globalConfig).text()).tasks;
 const repoBuild = Bun.TOML.parse(await Bun.file(fileURLToPath(new URL("../mise.toml", import.meta.url))).text()).tasks.build;
 const windows = process.platform === "win32";
+const macos = process.platform === "darwin";
 let sandbox;
 
 setDefaultTimeout(20000);
@@ -76,8 +77,8 @@ test("installer sprite selects the platform's command and shell", async () => {
 
 test("g:up alias chooses the platform updater and then cleanup", async () => {
   const output = await run("run", "--dry-run", "g:up");
-  const update = windows ? "g-up-all-windows" : "g-up-all-linux";
-  const clean = windows ? "scoop cleanup -a -k" : "true";
+  const update = windows ? "g-up-all-windows" : macos ? "g-up-all-macos" : "g-up-all-linux";
+  const clean = windows ? "scoop cleanup -a -k" : macos ? "brew cleanup" : "true";
   expect(output).toContain(update);
   expect(output).toContain(clean);
   expect(output.indexOf(update)).toBeLessThan(output.indexOf(clean));

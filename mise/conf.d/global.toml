@@ -87,7 +87,7 @@ run_windows = [
 hide = true
 dir = "~"
 description = "Clean up all apps"
-run = "true"
+run = "{% if os() == 'macos' %}osc-progress brew cleanup{% else %}true{% endif %}"
 run_windows = "osc-progress scoop cleanup -a -k"
 
 [tasks."g:up:all"]
@@ -97,7 +97,7 @@ description = "Update all apps"
 dir = "~"
 raw = true
 depends_post = ["g:clean:all"]
-run = "g-up-all-linux"
+run = "{% if os() == 'macos' %}g-up-all-macos{% else %}g-up-all-linux{% endif %}"
 run_windows = "g-up-all-windows"
 
 [tasks."g:secrets:unlock"]
