@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { exists } from "../src/lib/fs.js";
 import { installedAgentPatches, patchAgents } from "../src/mise-tasks/g-agent-config.js";
 
@@ -97,6 +97,48 @@ test("a non-Aliyun endpoint only patches opencode's cli.json", async () => {
     tabs: { mode: "off" },
   });
   expect(await exists(join(home, ".config/opencode/opencode.jsonc"))).toBe(false);
+});
+
+test("an Aliyun endpoint gives pi the qwen4-max catalog entry and default", async () => {
+  process.env.OPENAI_BASE_URL = "https://llm-test.cn-beijing.maas.aliyuncs.com/compatible-mode/v1";
+  const settingsPath = join(home, ".pi/agent/settings.json");
+  await mkdir(dirname(settingsPath), { recursive: true });
+  await Bun.write(settingsPath, JSON.stringify({ theme: "light", defaultModel: "qwen3.8-max" }));
+
+  await patchAgents(whichOf(["pi"]));
+
+  const models = await Bun.file(join(home, ".pi/agent/models.json")).json();
+  const provider = models.providers["alibaba-cn"];
+  expect(provider.models.map(({ id }) => id)).toEqual([
+    "qwen4-max",
+    "glm-5.4",
+    "deepseek-v4.1-flash-1017",
+  ]);
+  expect(provider.models.find(({ id }) => id === "qwen4-max")).toMatchObject({
+    reasoning: true,
+    thinkingLevelMap: { off: "none", low: "low", high: "high", xhigh: "xhigh" },
+    compat: { thinkingFormat: "qwen", supportsReasoningEffort: true, supportsDeveloperRole: false },
+    contextWindow: 1000000,
+    maxTokens: 262144,
+  });
+  expect(provider.models.find(({ id }) => id === "glm-5.4")).toMatchObject({
+    reasoning: true,
+    input: ["text", "image"],
+    thinkingLevelMap: { off: null, low: "low", medium: null, high: "high", xhigh: null, max: "max" },
+    compat: { thinkingFormat: "zai", supportsReasoningEffort: true, supportsDeveloperRole: false },
+    contextWindow: 1000000,
+    maxTokens: 131072,
+  });
+  expect(await Bun.file(settingsPath).json()).toEqual({
+    theme: "light",
+    defaultThinkingLevel: "high",
+    defaultProvider: "alibaba-cn",
+    defaultModel: "qwen4-max",
+  });
+
+  const written = await Bun.file(settingsPath).text();
+  await patchAgents(whichOf(["pi"]));
+  expect(await Bun.file(settingsPath).text()).toEqual(written);
 });
 
 test("patchAgents keeps existing settings and is idempotent", async () => {

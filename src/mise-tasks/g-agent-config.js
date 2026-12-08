@@ -61,20 +61,20 @@ async function patchPi() {
 /** Limits and pricing from models.dev's alibaba-cn catalog; compat follows Pi's per-family provider data. */
 const ALIBABA_CN_MODELS = [
   {
-    id: "qwen3.8-max",
-    name: "Qwen3.8 Max",
+    id: "qwen4-max",
+    name: "Qwen4 Max",
     reasoning: true,
     thinkingLevelMap: {
-      off: null,
+      off: "none",
       minimal: null,
       low: "low",
-      medium: "medium",
-      high: null,
+      medium: null,
+      high: "high",
       xhigh: "xhigh",
       max: null,
     },
     input: ["text", "image"],
-    cost: { input: 1.77744, output: 5.33231, cacheRead: 0.22218, cacheWrite: 2.22179 },
+    cost: { input: 1.497163, output: 4.491489, cacheRead: 0.074858, cacheWrite: 1.871454 },
     compat: {
       supportsStore: false,
       supportsDeveloperRole: false,
@@ -84,11 +84,11 @@ const ALIBABA_CN_MODELS = [
       supportsStrictMode: true,
     },
     contextWindow: 1000000,
-    maxTokens: 131072,
+    maxTokens: 262144,
   },
   {
-    id: "glm-5.3",
-    name: "GLM-5.3",
+    id: "glm-5.4",
+    name: "GLM-5.4",
     reasoning: true,
     thinkingLevelMap: {
       off: null,
@@ -99,7 +99,8 @@ const ALIBABA_CN_MODELS = [
       xhigh: null,
       max: "max",
     },
-    input: ["text"],
+    input: ["text", "image"],
+    // Aliyun's catalog only lists ZHIPU/GLM-5.4, which is glm-5.3's plain-listing price plus a ~9% markup.
     cost: { input: 1.1, output: 3.851, cacheRead: 0.275, cacheWrite: 0 },
     compat: {
       supportsStore: false,
@@ -139,10 +140,17 @@ const ALIBABA_CN_MODELS = [
   },
 ];
 
+/** Pi's default model wherever the alibaba-cn catalog below is written. */
+const ALIBABA_CN_DEFAULT_MODEL = "qwen4-max";
+
+function isAliyunEndpoint(baseURL) {
+  return Boolean(baseURL?.includes("aliyuncs"));
+}
+
 /** Write the full alibaba-cn provider into Pi's models.json when the secret points at Aliyun. */
 async function patchPiModels() {
   const { apiKey, baseURL } = await getOpenAICredentials();
-  if (!baseURL?.includes("aliyuncs")) return;
+  if (!isAliyunEndpoint(baseURL)) return;
 
   const path = join(home(), ".pi/agent/models.json");
   const config = await readConfig(path, () => ({
@@ -165,10 +173,29 @@ async function patchPiModels() {
   console.log(`Updated ${path}`);
 }
 
+/** Point Pi at the alibaba-cn catalog it just received; the TUI rewrites settings.json. */
+async function patchPiDefaultModel() {
+  const { baseURL } = await getOpenAICredentials();
+  if (!isAliyunEndpoint(baseURL)) return;
+
+  const path = join(home(), ".pi/agent/settings.json");
+  const settings = await readConfig(path, () => ({}));
+  if (
+    settings.defaultProvider === "alibaba-cn" &&
+    settings.defaultModel === ALIBABA_CN_DEFAULT_MODEL
+  ) return;
+
+  settings.defaultProvider = "alibaba-cn";
+  settings.defaultModel = ALIBABA_CN_DEFAULT_MODEL;
+  await mkdir(dirname(path), { recursive: true });
+  await Bun.write(path, `${JSON.stringify(settings, null, 2)}\n`);
+  console.log(`Updated ${path}`);
+}
+
 /** Point the alibaba-cn provider at Aliyun's OpenAI-compatible endpoint when the secret is one. */
 async function patchOpencode() {
   const { baseURL } = await getOpenAICredentials();
-  if (!baseURL?.includes("aliyuncs")) return;
+  if (!isAliyunEndpoint(baseURL)) return;
 
   const path = join(home(), ".config/opencode/opencode.jsonc");
   const config = await readConfig(path, () => ({
@@ -280,7 +307,7 @@ async function scrubUlanziHooks() {
 const AGENT_PATCHES = [
   { command: "codex", patch: [patchCodex] },
   { command: "claude", patch: [patchClaude] },
-  { command: "pi", patch: [patchPi, patchPiModels] },
+  { command: "pi", patch: [patchPi, patchPiModels, patchPiDefaultModel] },
   { command: "opencode", patch: [patchOpencode, patchOpencodeCli] },
 ];
 
