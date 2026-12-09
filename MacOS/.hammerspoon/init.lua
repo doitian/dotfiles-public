@@ -166,14 +166,12 @@ local AGENT_BERTH_FONT = { name = "CartographCFNF", size = 14 } -- Nerd Font for
 local AGENT_BERTH_COLORS = { -- Catppuccin Macchiato, as in waybar/style.css
   running = { hex = "#a6da95" },
   waiting = { hex = "#eed49f" },
-  idle = { hex = "#6e738d" },
+  idle = { hex = "#b7b9c6" },
   done = { hex = "#8aadf4" },
 }
 
 local function openInTerminal(command)
-  hs.osascript.applescript(
-    string.format('tell application "Terminal"\nactivate\ndo script %q\nend tell', command)
-  )
+  hs.osascript.applescript(string.format('tell application "Terminal"\nactivate\ndo script %q\nend tell', command))
 end
 
 AgentBerthMenu = hs.menubar.new()
