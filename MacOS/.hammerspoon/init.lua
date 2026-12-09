@@ -142,7 +142,7 @@ local passChooser = hs.chooser.new(function(choice)
 end)
 passChooser:placeholderText("gopass")
 
-function gopassPicker()
+local function gopassPicker()
   runGopass({ "ls", "--flat" }, function(code, out, err)
     if code ~= 0 then
       alertGopassError(err)
@@ -176,7 +176,7 @@ local function openInTerminal(command)
   )
 end
 
-agentBerthMenu = hs.menubar.new()
+AgentBerthMenu = hs.menubar.new()
 local agentBerthTask
 local agentBerthTooltip = ""
 
@@ -187,16 +187,16 @@ local function refreshAgentBerth()
   agentBerthTask = hs.task.new(AGENT_BERTH_SCRIPT, function(code, out)
     local ok, status = pcall(hs.json.decode, out)
     if code ~= 0 or not ok or type(status) ~= "table" then
-      agentBerthMenu:removeFromMenuBar()
+      AgentBerthMenu:removeFromMenuBar()
       return
     end
     agentBerthTooltip = status.tooltip or ""
-    agentBerthMenu:returnToMenuBar()
-    agentBerthMenu:setTitle(hs.styledtext.new(status.text or "", {
+    AgentBerthMenu:returnToMenuBar()
+    AgentBerthMenu:setTitle(hs.styledtext.new(status.text or "", {
       font = AGENT_BERTH_FONT,
       color = AGENT_BERTH_COLORS[status.class],
     }))
-    agentBerthMenu:setTooltip(agentBerthTooltip)
+    AgentBerthMenu:setTooltip(agentBerthTooltip)
   end)
   local env = agentBerthTask:environment()
   env.PATH = HOME .. "/.local/bin:/opt/homebrew/bin:" .. (env.PATH or "/usr/bin:/bin")
@@ -204,7 +204,7 @@ local function refreshAgentBerth()
   agentBerthTask:start()
 end
 
-agentBerthMenu:setMenu(function()
+AgentBerthMenu:setMenu(function()
   local items = {}
   for line in agentBerthTooltip:gmatch("[^\n]+") do
     items[#items + 1] = { title = line, disabled = true }
@@ -226,10 +226,10 @@ agentBerthMenu:setMenu(function()
 end)
 
 refreshAgentBerth()
-agentBerthTimer = hs.timer.doEvery(AGENT_BERTH_INTERVAL, refreshAgentBerth)
+AgentBerthTimer = hs.timer.doEvery(AGENT_BERTH_INTERVAL, refreshAgentBerth)
 
 -- Kept in a variable: a collected eventtap stops delivering events.
-ctrlEscapeTap = hs.eventtap
+CtrlEscapeTap = hs.eventtap
   .new({
     EVENT_TYPES.flagsChanged,
     EVENT_TYPES.keyDown,
