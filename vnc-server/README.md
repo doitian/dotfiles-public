@@ -12,7 +12,7 @@ keeps it running after local logout.
 ## Installation on this CachyOS host
 
 Run `bash ~/.dotfiles/repos/public/vnc-server/setup-ipad-vnc.sh` as `ian`.
-The setup script creates one IceWM directory link and one systemd service link,
+The setup script creates one IceWM directory link and one systemd unit copy,
 installs packages, prompts for a VNC password, adds a UFW rule for `10.31.0.0/16`
 on `wlan0`, and enables the service and linger.
 It uses the existing pacman databases without refreshing them separately. If a
@@ -25,23 +25,28 @@ All VNC files live in `~/.dotfiles/repos/public/vnc-server/`:
 - `ipad-vnc-resolution`: restores the iPad resolution when no viewers remain.
 - `ipad-vnc-tmux`: moves tmux servers out of the service cgroup so restarts do not kill them.
 - `ipad-vnc.service`: systemd user service.
-- `setup-ipad-vnc.sh`: installation and explicit link management.
+- `setup-ipad-vnc.sh`: installation and link/copy management.
 
-The two links are `~/.config/icewm-vnc` → `vnc-server/icewm-vnc` and
-`~/.config/systemd/user/ipad-vnc.service` → `vnc-server/ipad-vnc.service`.
+The IceWM link is `~/.config/icewm-vnc` → `vnc-server/icewm-vnc`. The unit is
+copied to `~/.config/systemd/user/ipad-vnc.service` rather than symlinked,
+because `systemctl --user disable` deletes linked units and would then break a
+later `enable`. Re-run the script after editing `vnc-server/ipad-vnc.service` so
+the installed copy picks up the change, then restart the service; a changed
+copy is replaced and the previous one kept as `ipad-vnc.service.bak`.
 This setup is independent of `manage.sh` and its per-file `default/` links.
 IceWM's local `ahistory` file is ignored by Git.
 
-To refresh only the links and systemd's service definition, without installing
-packages or restarting the desktop, run:
+To refresh only the IceWM link and the installed service copy, without
+installing packages or restarting the desktop, run:
 
 ```sh
 bash ~/.dotfiles/repos/public/vnc-server/setup-ipad-vnc.sh --link-only
 ```
 
-The script refuses to overwrite unrelated files or links. If migrating an old
-per-file configuration directory, preserve any local files before replacing that
-directory with the single link.
+The script refuses to overwrite unrelated links and replaces a differing unit
+copy after saving it as `.bak`. If migrating an old per-file configuration
+directory, preserve any local files before replacing that directory with the
+single link.
 
 ## Connect from iPad
 
