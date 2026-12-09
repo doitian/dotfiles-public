@@ -230,7 +230,8 @@ binds {
 
     Alt+XF86AudioRaiseVolume  hotkey-overlay-title="External Monitor Brightness+" { spawn "monctl" "-b" "1+" "-m" "0"; }
     Alt+XF86AudioLowerVolume  hotkey-overlay-title="External Monitor Brightness-" { spawn "monctl" "-b" "1-" "-m" "0"; }
-    XF86Mail hotkey-overlay-title=null { spawn "monctl" "15" "-m" "0"; }
+    // 15: DP, 6: HDMI-2
+    XF86Mail hotkey-overlay-title=null { spawn "monctl" "6" "-m" "0"; }
 
     Mod+O repeat=false { toggle-overview; }
     Mod+Ctrl+Tab repeat=false { toggle-overview; }
