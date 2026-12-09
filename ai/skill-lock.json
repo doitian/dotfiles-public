@@ -1,24 +1,34 @@
 {
-  "version": 3,
+  "dismissed": {},
   "skills": {
-    "gh-stack": {
-      "source": "github/gh-stack",
-      "sourceType": "github",
-      "sourceUrl": "https://github.com/github/gh-stack.git",
-      "skillPath": "skills/gh-stack/SKILL.md",
-      "skillFolderHash": "53018dd61238961f3aae77c6d369170ab4eb06f3",
-      "installedAt": "2026-09-12T10:35:06.634Z",
-      "updatedAt": "2026-10-26T12:24:44.900Z"
-    },
     "agent-berth": {
+      "installedAt": "2026-10-17T00:49:38.893Z",
+      "skillFolderHash": "bf6b136b1a4dbdbd78a63f6de8c34f022f97bd23",
+      "skillPath": ".agents/skills/agent-berth/SKILL.md",
       "source": "doitian/agent-berth",
       "sourceType": "github",
       "sourceUrl": "https://github.com/doitian/agent-berth.git",
-      "skillPath": ".agents/skills/agent-berth/SKILL.md",
-      "skillFolderHash": "bf6b136b1a4dbdbd78a63f6de8c34f022f97bd23",
-      "installedAt": "2026-10-17T00:49:38.893Z",
       "updatedAt": "2026-10-26T12:24:47.353Z"
+    },
+    "gh-stack": {
+      "installedAt": "2026-09-12T10:35:06.634Z",
+      "skillFolderHash": "53018dd61238961f3aae77c6d369170ab4eb06f3",
+      "skillPath": "skills/gh-stack/SKILL.md",
+      "source": "github/gh-stack",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/github/gh-stack.git",
+      "updatedAt": "2026-10-26T12:24:44.900Z"
+    },
+    "herdr-core": {
+      "commit": "eba403a9d6a66be78e603a478578e8202f42c324",
+      "installedAt": "2026-12-09T18:46:58.977Z",
+      "skillFolderHash": "9691960a86a372aaa06eae674f93192b8e54cfad",
+      "skillPath": "skills/herdr-core/SKILL.md",
+      "source": "herdrdev/herdr-core",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/herdrdev/herdr-core.git",
+      "updatedAt": "2026-12-09T18:47:34.913Z"
     }
   },
-  "dismissed": {}
+  "version": 3
 }
