@@ -8,11 +8,12 @@
  *        git-wta --setup-all
  *        git-wta --run [--] <command> [args...]
  *
- * A <path> given as a bare name is rewritten to ../{REPO}.worktrees/{NAME},
- * where {REPO} is the root worktree directory name. Pass ./NAME or any path
- * containing a separator to use it as given. Pass --tmux to open a new tmux
- * window in the created worktree after setup finishes. Pass --quiet to suppress
- * progress and subprocess output (errors are still reported).
+ * A <path> given as a bare name is rewritten to
+ * ~/codebase/worktrees/{REPO}/{NAME}, where {REPO} is the root worktree
+ * directory name. Pass ./NAME or any path containing a separator to use it as
+ * given. Pass --tmux to open a new tmux window in the created worktree after
+ * setup finishes. Pass --quiet to suppress progress and subprocess output
+ * (errors are still reported).
  *
  * After `git worktree add`, any untracked files in the root worktree matching
  * the patterns in .worktreeinclude (using .gitignore syntax) are copied into
@@ -20,13 +21,15 @@
  * inside the new worktree with ROOT_WORKTREE_PATH set to the root worktree
  * path. Pass --setup to perform only the copy and setup steps for an existing
  * destination; source defaults to the root worktree and dest defaults to
- * ../{REPO}.worktrees/{YYYY-MM-DD} for the current day. Pass --setup-all to
- * run setup in every worktree except the root worktree. Pass --run to run a
- * command in every worktree (including the root and current); all remaining
- * arguments are passed to the command, with any `--` separator removed.
+ * ~/codebase/worktrees/{REPO}/{YYYY-MM-DD} for the current day. Pass
+ * --setup-all to run setup in every worktree except the root worktree. Pass
+ * --run to run a command in every worktree (including the root and current);
+ * all remaining arguments are passed to the command, with any `--` separator
+ * removed.
  */
 import { cp, mkdir } from "node:fs/promises";
-import { basename, dirname, join, resolve } from "node:path";
+import { homedir } from "node:os";
+import { basename, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { $ } from "bun";
 import { exists } from "./lib/fs.js";
@@ -68,12 +71,12 @@ function currentWorkDay() {
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 }
 
+function worktreesRootPath(rootWorktreePath) {
+  return join(homedir(), "codebase", "worktrees", basename(rootWorktreePath));
+}
+
 function defaultDestPath(rootWorktreePath) {
-  return join(
-    dirname(rootWorktreePath),
-    `${basename(rootWorktreePath)}.worktrees`,
-    currentWorkDay(),
-  );
+  return join(worktreesRootPath(rootWorktreePath), currentWorkDay());
 }
 
 /**
@@ -279,15 +282,11 @@ async function main() {
   const args = rawArgs.filter((arg) => !ownFlags.has(arg));
   const rootWorktreePath = await getRootWorktreePath();
 
-  // A bare name gets placed in a sibling "{REPO}.worktrees" directory; any
-  // path containing a separator is passed through untouched.
+  // A bare name gets placed under ~/codebase/worktrees/{REPO}; any path
+  // containing a separator is passed through untouched.
   const pathIndex = findPathArgIndex(args);
   if (pathIndex !== -1 && !/[/\\]/.test(args[pathIndex])) {
-    args[pathIndex] = join(
-      "..",
-      `${basename(rootWorktreePath)}.worktrees`,
-      args[pathIndex],
-    );
+    args[pathIndex] = join(worktreesRootPath(rootWorktreePath), args[pathIndex]);
   }
 
   const add = $`git worktree add ${args}`;
