@@ -157,6 +157,77 @@ function gopassPicker()
 end
 hs.hotkey.bind({ "alt", "shift", "ctrl" }, "p", gopassPicker)
 
+-- Menu bar agent-berth status, mirroring waybar's custom/agent-berth widget.
+
+local HOME = os.getenv("HOME")
+local AGENT_BERTH_SCRIPT = HOME .. "/.config/waybar/agent-berth.sh"
+local AGENT_BERTH_INTERVAL = 5
+local AGENT_BERTH_FONT = { name = "CartographCFNF", size = 14 } -- Nerd Font for the status glyphs
+local AGENT_BERTH_COLORS = { -- Catppuccin Macchiato, as in waybar/style.css
+  running = { hex = "#a6da95" },
+  waiting = { hex = "#eed49f" },
+  idle = { hex = "#6e738d" },
+  done = { hex = "#8aadf4" },
+}
+
+local function openInTerminal(command)
+  hs.osascript.applescript(
+    string.format('tell application "Terminal"\nactivate\ndo script %q\nend tell', command)
+  )
+end
+
+agentBerthMenu = hs.menubar.new()
+local agentBerthTask
+local agentBerthTooltip = ""
+
+local function refreshAgentBerth()
+  if agentBerthTask and agentBerthTask:isRunning() then
+    return
+  end
+  agentBerthTask = hs.task.new(AGENT_BERTH_SCRIPT, function(code, out)
+    local ok, status = pcall(hs.json.decode, out)
+    if code ~= 0 or not ok or type(status) ~= "table" then
+      agentBerthMenu:removeFromMenuBar()
+      return
+    end
+    agentBerthTooltip = status.tooltip or ""
+    agentBerthMenu:returnToMenuBar()
+    agentBerthMenu:setTitle(hs.styledtext.new(status.text or "", {
+      font = AGENT_BERTH_FONT,
+      color = AGENT_BERTH_COLORS[status.class],
+    }))
+    agentBerthMenu:setTooltip(agentBerthTooltip)
+  end)
+  local env = agentBerthTask:environment()
+  env.PATH = HOME .. "/.local/bin:/opt/homebrew/bin:" .. (env.PATH or "/usr/bin:/bin")
+  agentBerthTask:setEnvironment(env)
+  agentBerthTask:start()
+end
+
+agentBerthMenu:setMenu(function()
+  local items = {}
+  for line in agentBerthTooltip:gmatch("[^\n]+") do
+    items[#items + 1] = { title = line, disabled = true }
+  end
+  items[#items + 1] = { title = "-" }
+  items[#items + 1] = {
+    title = "Agent Berth",
+    fn = function()
+      openInTerminal("agent-berth tui")
+    end,
+  }
+  items[#items + 1] = {
+    title = "AI Usage",
+    fn = function()
+      openInTerminal("aiusage")
+    end,
+  }
+  return items
+end)
+
+refreshAgentBerth()
+agentBerthTimer = hs.timer.doEvery(AGENT_BERTH_INTERVAL, refreshAgentBerth)
+
 -- Kept in a variable: a collected eventtap stops delivering events.
 ctrlEscapeTap = hs.eventtap
   .new({
