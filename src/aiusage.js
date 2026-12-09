@@ -3,7 +3,7 @@ import { $ } from "bun";
 import { mkdir, unlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
-import { localAppData } from "./lib/env.js";
+import { localAppData, stateDir } from "./lib/env.js";
 
 const LIMITS = {
   five_hour: "5h",
@@ -147,7 +147,9 @@ export function formatTable(instances, now = Date.now(), { color = false } = {})
   return [line(header), ...rows.map((row) => row.dim ? colorize(line(row.cells), "gray", color) : line(row.cells))].join("\n");
 }
 
-async function findPorts() {
+const NO_PLUGIN = "No Ulanzi plugin listening port found. Start Ulanzi Studio and its AI usage plugin.";
+
+async function findWindowsPorts() {
   const command = `
 $ErrorActionPreference = 'Stop'
 $ports = Get-CimInstance Win32_Process |
@@ -163,8 +165,43 @@ ConvertTo-Json -Compress -InputObject @($ports | Sort-Object -Unique)
     throw new Error(`Could not discover Ulanzi ports: ${result.stderr.toString().trim()}`);
   }
   const ports = JSON.parse(result.stdout.toString().trim());
-  if (!ports.length) throw new Error("No Ulanzi plugin listening port found. Start Ulanzi Studio and its AI usage plugin.");
+  if (!ports.length) throw new Error(NO_PLUGIN);
   return ports;
+}
+
+export function macPluginPids(psOutput) {
+  return psOutput.split("\n")
+    .filter((line) => line.includes("/me.iany.js.ulanziPlugin/"))
+    .map((line) => Number.parseInt(line.trim(), 10))
+    .filter(Number.isInteger);
+}
+
+export function macListenPorts(lsofOutput) {
+  return [...new Set(lsofOutput.split("\n")
+    .filter((line) => line.startsWith("n"))
+    .map((line) => Number(line.slice(line.lastIndexOf(":") + 1)))
+    .filter((port) => Number.isInteger(port) && port > 0 && port <= 65535))].sort((a, b) => a - b);
+}
+
+async function findMacPorts() {
+  const ps = await $`ps -axww -o pid=,command=`.quiet().nothrow();
+  if (ps.exitCode !== 0) {
+    throw new Error(`Could not discover Ulanzi ports: ${ps.stderr.toString().trim()}`);
+  }
+  const pids = macPluginPids(ps.stdout.toString());
+  if (!pids.length) throw new Error(NO_PLUGIN);
+  const lsof = await $`lsof -nP -a -p ${pids.join(",")} -iTCP -sTCP:LISTEN -F n`.quiet().nothrow();
+  const ports = macListenPorts(lsof.stdout.toString());
+  if (!ports.length) {
+    // lsof exits 1 with empty output when the process has no listening socket.
+    const stderr = lsof.stderr.toString().trim();
+    throw new Error(lsof.exitCode !== 0 && stderr ? `Could not discover Ulanzi ports: ${stderr}` : NO_PLUGIN);
+  }
+  return ports;
+}
+
+function findPorts() {
+  return process.platform === "darwin" ? findMacPorts() : findWindowsPorts();
 }
 
 export async function readInstances(port) {
@@ -322,15 +359,15 @@ Below 1× is a red ↓ (slow down); 1.5× or more on 7d and monthly windows is a
 to the top, other rows with a pace are dimmed, and balances and rows without a reset show -.
 Banked lists Claude and Codex 7d limit resets in reserve and the time until the earliest expires
 (red within 3d, yellow within 7d); the column appears only when some account has one.
-Windows: Ulanzi Studio AI usage plugin. Linux: ulanzi-niri ai-usage --json.`);
+Windows/macOS: Ulanzi Studio AI usage plugin. Linux: ulanzi-niri ai-usage --json.`);
     return;
   }
   let refresh;
   if (process.platform === "linux") {
     refresh = readLinuxInstances;
-  } else if (process.platform === "win32") {
-    const cachePath = join(localAppData(), "aiusage", "port.json");
-    refresh = await createUsageReader(cachePath);
+  } else if (process.platform === "win32" || process.platform === "darwin") {
+    const base = process.platform === "win32" ? localAppData() : stateDir();
+    refresh = await createUsageReader(join(base, "aiusage", "port.json"));
   } else {
     throw new Error(`Unsupported platform: ${process.platform}`);
   }

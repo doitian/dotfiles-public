@@ -3,7 +3,7 @@ import { chmod, mkdtemp, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createUsageReader, formatTable, linuxInstances, readInstances } from "../src/aiusage.js";
+import { createUsageReader, formatTable, linuxInstances, macListenPorts, macPluginPids, readInstances } from "../src/aiusage.js";
 import { removeDir } from "./helpers/remove-dir.js";
 
 const cleanups = [];
@@ -147,14 +147,14 @@ async function waitFor(predicate) {
   }
 }
 
-async function windowsCli(dir, args, interactive = false, executable = null) {
+async function cli(dir, args, interactive = false, executable = null) {
   const preload = join(dir, "tty.js");
   await Bun.write(preload, 'Object.defineProperty(process.stdout, "isTTY", { value: true });\nObject.defineProperty(process.stdin, "isTTY", { value: true });\nprocess.stdin.setRawMode = () => {};\n');
   const child = Bun.spawn(executable ? [executable, ...args] : [
     process.execPath, ...(interactive ? ["--preload", preload] : []), "src/aiusage.js", ...args,
   ], {
     cwd: fileURLToPath(new URL("../", import.meta.url)),
-    env: { ...process.env, LOCALAPPDATA: dir, NO_COLOR: "1", FORCE_COLOR: "0" }, stdin: "pipe", stdout: "pipe", stderr: "pipe",
+    env: { ...process.env, LOCALAPPDATA: dir, XDG_STATE_HOME: dir, NO_COLOR: "1", FORCE_COLOR: "0" }, stdin: "pipe", stdout: "pipe", stderr: "pipe",
   });
   cleanups.push(async () => { child.kill(); await child.exited; });
   let output = "";
@@ -170,12 +170,39 @@ test.skipIf(process.platform !== "win32")("Windows CLI refreshes at launch with 
   const { dir, requests } = await bridge((request, path) => Response.json(path === "/usage/refresh" ? fresh : { instances: snapshot }));
   for (const args of [["--once"], [], ["--once", "--refresh"], ["--refresh"], ["--once", "--color"], ["--color", "--refresh"]]) {
     requests.length = 0;
-    const run = await windowsCli(dir, args);
+    const run = await cli(dir, args);
     expect(await run.child.exited).toBe(0);
     await run.drained;
     expect(await run.stderr).toBe("");
     expect(run.output()).toContain(args.includes("--refresh") ? "85%" : "10%");
     expect(run.output() !== Bun.stripANSI(run.output())).toBe(args.includes("--color"));
+    expect(requests).toEqual(args.includes("--refresh")
+      ? ["GET /usage/fetch", "POST /usage/refresh"] : ["GET /usage/fetch"]);
+  }
+});
+
+test("macOS discovery parses ps and lsof output", () => {
+  const ps = [
+    "  501 /Applications/Ulanzi Studio.app/Contents/MacOS/NodeJS/node /Users/someone/Library/Application Support/Ulanzi/UlanziDeck/Plugins/com.ulanzi.windowMover.ulanziPlugin/plugin/app.js 127.0.0.1 3906 zh-CN 3.4.16",
+    "58650 /Applications/Ulanzi Studio.app/Contents/MacOS/NodeJS/node /Users/someone/Library/Application Support/Ulanzi/UlanziDeck/Plugins/me.iany.js.ulanziPlugin/plugin/main.js 127.0.0.1 3906 zh-CN 3.4.16",
+    "  777 bun src/aiusage.js --once",
+  ].join("\n");
+  expect(macPluginPids(ps)).toEqual([58650]);
+  expect(macPluginPids("")).toEqual([]);
+  const lsof = ["p58650", "f31", "n127.0.0.1:60206", "f32", "n*:60206", "p58651", "f9", "n[::1]:60133", "n127.0.0.1:0", "n127.0.0.1:70000"].join("\n");
+  expect(macListenPorts(lsof)).toEqual([60133, 60206]);
+  expect(macListenPorts("")).toEqual([]);
+});
+
+test.skipIf(process.platform !== "darwin")("macOS CLI refreshes at launch with --once and redirected stdout", async () => {
+  const { dir, requests } = await bridge((request, path) => Response.json(path === "/usage/refresh" ? fresh : { instances: snapshot }));
+  for (const args of [["--once"], ["--once", "--refresh"]]) {
+    requests.length = 0;
+    const run = await cli(dir, args);
+    expect(await run.child.exited).toBe(0);
+    await run.drained;
+    expect(await run.stderr).toBe("");
+    expect(run.output()).toContain(args.includes("--refresh") ? "85%" : "10%");
     expect(requests).toEqual(args.includes("--refresh")
       ? ["GET /usage/fetch", "POST /usage/refresh"] : ["GET /usage/fetch"]);
   }
@@ -192,18 +219,18 @@ test.skipIf(process.platform !== "win32")("Minified Windows executable runs main
     minify: true, compile: { outfile: executable },
   });
   expect(build.success).toBe(true);
-  const help = await windowsCli(dir, ["--help"], false, executable);
+  const help = await cli(dir, ["--help"], false, executable);
   expect(await help.child.exited).toBe(0);
   await help.drained;
   expect(help.output()).toContain("Usage: aiusage");
-  const run = await windowsCli(dir, ["--once", "--refresh"], false, executable);
+  const run = await cli(dir, ["--once", "--refresh"], false, executable);
   expect(await run.child.exited).toBe(0);
   await run.drained;
   expect(run.output()).toContain("85%");
   expect(await run.stderr).toBe("");
   expect(requests).toEqual(["GET /usage/fetch", "POST /usage/refresh"]);
   failed = true;
-  const failure = await windowsCli(dir, ["--refresh"], false, executable);
+  const failure = await cli(dir, ["--refresh"], false, executable);
   expect(await failure.child.exited).toBe(1);
   await failure.drained;
   expect(failure.output()).toBe("");
@@ -223,7 +250,7 @@ test.skipIf(process.platform !== "win32")("Windows TUI queues r during reads, sh
     if (++reads === 1) await pending;
     return Response.json({ instances: snapshot });
   });
-  const run = await windowsCli(dir, [], true);
+  const run = await cli(dir, [], true);
   await waitFor(() => reads === 1);
   run.child.stdin.write("r");
   await run.child.stdin.flush();
@@ -253,7 +280,7 @@ for (const key of ["q", "\x03"]) {
       }
       return Response.json({ instances: snapshot });
     });
-    const run = await windowsCli(dir, ["--refresh"], true);
+    const run = await cli(dir, ["--refresh"], true);
     await waitFor(() => refreshing);
     run.child.stdin.write(key);
     await run.child.stdin.flush();
