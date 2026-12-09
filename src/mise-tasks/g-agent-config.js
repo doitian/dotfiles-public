@@ -33,20 +33,6 @@ async function patchCodex() {
   console.log(`Updated ${path}`);
 }
 
-async function patchClaude() {
-  const path = join(home(), ".claude/settings.json");
-  const settings = await readConfig(path, () => ({}));
-  const permissions = (settings.permissions ??= {});
-  const allow = (permissions.allow ??= []);
-  const permission = "Bash(gtasks:*)";
-  if (allow.includes(permission)) return;
-
-  allow.push(permission);
-  await mkdir(dirname(path), { recursive: true });
-  await Bun.write(path, `${JSON.stringify(settings, null, 2)}\n`);
-  console.log(`Updated ${path}`);
-}
-
 async function patchPi() {
   const path = join(home(), ".pi/agent/settings.json");
   const settings = await readConfig(path, () => ({}));
@@ -306,7 +292,6 @@ async function scrubUlanziHooks() {
 /** Config patchers grouped by the CLI that owns them. */
 const AGENT_PATCHES = [
   { command: "codex", patch: [patchCodex] },
-  { command: "claude", patch: [patchClaude] },
   { command: "pi", patch: [patchPi, patchPiModels, patchPiDefaultModel] },
   { command: "opencode", patch: [patchOpencode, patchOpencodeCli] },
 ];

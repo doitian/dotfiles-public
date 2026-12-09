@@ -61,24 +61,20 @@ test("installedAgentPatches keeps only agents whose CLI resolves", () => {
 });
 
 test("patchAgents creates missing configs of installed agents", async () => {
-  await patchAgents(whichOf(["codex", "claude", "pi"]));
+  await patchAgents(whichOf(["codex", "pi"]));
 
   const codex = Bun.TOML.parse(await Bun.file(join(home, ".codex/config.toml")).text());
   expect(codex.sandbox_workspace_write.writable_roots).toEqual([mbxCacheRoot()]);
-  expect(await Bun.file(join(home, ".claude/settings.json")).json()).toEqual({
-    permissions: { allow: ["Bash(gtasks:*)"] },
-  });
   expect(await Bun.file(join(home, ".pi/agent/settings.json")).json()).toEqual({
     defaultThinkingLevel: "high",
   });
 });
 
 test("patchAgents skips agents whose CLI is absent", async () => {
-  await patchAgents(whichOf(["claude"]));
+  await patchAgents(whichOf(["codex"]));
 
-  expect(await exists(join(home, ".claude/settings.json"))).toBe(true);
+  expect(await exists(join(home, ".codex/config.toml"))).toBe(true);
   for (const path of [
-    ".codex/config.toml",
     ".pi/agent/settings.json",
     ".pi/agent/models.json",
     ".config/opencode/opencode.jsonc",
@@ -142,17 +138,16 @@ test("an Aliyun endpoint gives pi the qwen4-max catalog entry and default", asyn
 });
 
 test("patchAgents keeps existing settings and is idempotent", async () => {
-  const which = whichOf(["codex", "claude", "pi", "opencode"]);
+  const which = whichOf(["codex", "pi", "opencode"]);
   const paths = [
     join(home, ".codex/config.toml"),
-    join(home, ".claude/settings.json"),
     join(home, ".pi/agent/settings.json"),
     join(home, ".config/opencode/cli.json"),
   ];
 
   await patchAgents(which);
-  const settings = Bun.file(join(home, ".claude/settings.json"));
-  const kept = { permissions: { allow: ["Bash(gtasks:*)"] }, theme: "dark" };
+  const settings = Bun.file(join(home, ".pi/agent/settings.json"));
+  const kept = { defaultThinkingLevel: "high", theme: "dark" };
   await settings.write(JSON.stringify(kept));
   const before = await Promise.all(paths.map((path) => Bun.file(path).text()));
 

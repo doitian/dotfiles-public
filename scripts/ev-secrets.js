@@ -4,26 +4,10 @@
  */
 import { secrets, } from "bun";
 import { SERVICE_NAME, gopass } from "../src/lib/secrets.js";
-import { googleTasksSecrets } from "../src/gtasks.js";
 
 export async function main(args = Bun.argv.slice(2), { readEntry = gopass, store = secrets } = {}) {
   async function set(name, value) {
     await store.set({ service: SERVICE_NAME, name, value });
-  }
-
-  async function importGoogleTasks(entry = "key/cloud.google.com/gwscli") {
-    const entries = googleTasksSecrets(await readEntry(entry));
-    const clientId = entries.find(([name]) => name === "google-tasks-client-id")[1];
-    const oldClientId = await store.get({ service: SERVICE_NAME, name: "google-tasks-client-id" });
-    if (oldClientId !== clientId) {
-      await store.delete({ service: SERVICE_NAME, name: "google-tasks-refresh-token" });
-    }
-    for (const [name, value] of entries) await set(name, value);
-  }
-
-  if (args[0] === "--google-tasks") {
-    await importGoogleTasks(args[1]);
-    return;
   }
 
   const openaiEntry = args[0] ?? "default"
@@ -43,8 +27,6 @@ export async function main(args = Bun.argv.slice(2), { readEntry = gopass, store
   await set("pushover-desktop-notification-token", pushover.fields.get("desktop-notification"));
 
   await set("flomo-mcp-token", flomo.fields.get("FLOMO_MCP_TOKEN"));
-
-  await importGoogleTasks();
 }
 
 if (import.meta.main) main().catch(error => {
