@@ -26,6 +26,7 @@ All VNC files live in `~/.dotfiles/repos/public/vnc-server/`:
 - `ipad-vnc-tmux`: moves tmux servers out of the service cgroup so restarts do not kill them.
 - `ipad-vnc.service`: systemd user service.
 - `setup-ipad-vnc.sh`: installation and link/copy management.
+- `teardown-ipad-vnc.sh`: removal of the service, links, and firewall rule.
 
 The IceWM link is `~/.config/icewm-vnc` → `vnc-server/icewm-vnc`. The unit is
 copied to `~/.config/systemd/user/ipad-vnc.service` rather than symlinked,
@@ -234,15 +235,27 @@ above. To change initial and fallback resolution, write `VNC_GEOMETRY=1920x1440`
 `~/.config/icewm-vnc/environment`, then restart. `VNC_INTERFACE` can also be set in
 that file; changing networks requires updating the firewall rule accordingly.
 
-To disable remote access:
+To pause remote access, stop and disable the service:
 
 ```sh
 systemctl --user disable --now ipad-vnc
-sudo ufw delete allow in on wlan0 from 10.31.0.0/16 to any port 5901 proto tcp
 ```
 
-Linger is shared by all user services. Disable it with
-`sudo loginctl disable-linger "$USER"` only if no other service needs it.
+`systemctl --user enable --now ipad-vnc` turns it back on; the installed unit
+survives disabling. The firewall rule is harmless while the service is off, and
+the teardown script removes it along with everything else.
+
+To remove the installation, run:
+
+```sh
+bash ~/.dotfiles/repos/public/vnc-server/teardown-ipad-vnc.sh
+```
+
+It stops and disables the service, removes the installed unit copy and any
+saved `ipad-vnc.service.bak`, removes the IceWM link, deletes the `iPad VNC LAN`
+firewall rule, and leaves unrelated files alone. Packages, the VNC password,
+and tmux sessions are kept. Linger is shared by all user services; add
+`--disable-linger` only if no other service needs it.
 
 References: [TigerVNC Xvnc](https://tigervnc.org/doc/Xvnc.html),
 [IceWM](https://ice-wm.org/man/icewm.html).
