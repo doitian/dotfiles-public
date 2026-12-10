@@ -95,7 +95,7 @@ test("a non-Aliyun endpoint only patches opencode's cli.json", async () => {
   expect(await exists(join(home, ".config/opencode/opencode.jsonc"))).toBe(false);
 });
 
-test("an Aliyun endpoint gives pi the qwen4-max catalog entry and default", async () => {
+test("an Aliyun endpoint gives pi the qwen4-max catalog entry", async () => {
   process.env.OPENAI_BASE_URL = "https://llm-test.cn-beijing.maas.aliyuncs.com/compatible-mode/v1";
   const settingsPath = join(home, ".pi/agent/settings.json");
   await mkdir(dirname(settingsPath), { recursive: true });
@@ -128,8 +128,7 @@ test("an Aliyun endpoint gives pi the qwen4-max catalog entry and default", asyn
   expect(await Bun.file(settingsPath).json()).toEqual({
     theme: "light",
     defaultThinkingLevel: "high",
-    defaultProvider: "alibaba-cn",
-    defaultModel: "qwen4-max",
+    defaultModel: "qwen3.8-max",
   });
 
   const written = await Bun.file(settingsPath).text();

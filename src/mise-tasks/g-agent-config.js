@@ -126,9 +126,6 @@ const ALIBABA_CN_MODELS = [
   },
 ];
 
-/** Pi's default model wherever the alibaba-cn catalog below is written. */
-const ALIBABA_CN_DEFAULT_MODEL = "qwen4-max";
-
 function isAliyunEndpoint(baseURL) {
   return Boolean(baseURL?.includes("aliyuncs"));
 }
@@ -156,25 +153,6 @@ async function patchPiModels() {
   await mkdir(dirname(path), { recursive: true });
   await Bun.write(path, `${JSON.stringify(config, null, 2)}\n`);
   await chmod(path, 0o600);
-  console.log(`Updated ${path}`);
-}
-
-/** Point Pi at the alibaba-cn catalog it just received; the TUI rewrites settings.json. */
-async function patchPiDefaultModel() {
-  const { baseURL } = await getOpenAICredentials();
-  if (!isAliyunEndpoint(baseURL)) return;
-
-  const path = join(home(), ".pi/agent/settings.json");
-  const settings = await readConfig(path, () => ({}));
-  if (
-    settings.defaultProvider === "alibaba-cn" &&
-    settings.defaultModel === ALIBABA_CN_DEFAULT_MODEL
-  ) return;
-
-  settings.defaultProvider = "alibaba-cn";
-  settings.defaultModel = ALIBABA_CN_DEFAULT_MODEL;
-  await mkdir(dirname(path), { recursive: true });
-  await Bun.write(path, `${JSON.stringify(settings, null, 2)}\n`);
   console.log(`Updated ${path}`);
 }
 
@@ -292,7 +270,7 @@ async function scrubUlanziHooks() {
 /** Config patchers grouped by the CLI that owns them. */
 const AGENT_PATCHES = [
   { command: "codex", patch: [patchCodex] },
-  { command: "pi", patch: [patchPi, patchPiModels, patchPiDefaultModel] },
+  { command: "pi", patch: [patchPi, patchPiModels] },
   { command: "opencode", patch: [patchOpencode, patchOpencodeCli] },
 ];
 
