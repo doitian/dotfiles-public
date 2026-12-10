@@ -59,7 +59,9 @@ function fixssh() {
 }
 
 function fixauth() {
-  local authenv="$(command fixauth)"
+  local authenv
+  authenv="$(command fixauth "$@")" || return $?
+  [ -n "$authenv" ] || return 0
   echo "$authenv"
   echo "echo '.- sourced'"
   eval "$authenv"

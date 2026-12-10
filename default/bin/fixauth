@@ -4,14 +4,101 @@ set -e
 set -u
 [ -n "${DEBUG:-}" ] && set -x || true
 
-export GPG_TTY="$(tty)"
+force_tty=false
+for arg in "$@"; do
+  case "$arg" in
+    --tty) force_tty=true ;;
+    -h | --help)
+      cat >&2 <<'EOF'
+usage: fixauth [--tty]
 
-gpg-connect-agent KILLAGENT /bye &>/dev/null
-gpg-connect-agent UPDATESTARTUPTTY /bye &>/dev/null
+  --tty  switch gpg-agent to a terminal pinentry instead of the GUI one
+EOF
+      exit 0
+      ;;
+    *)
+      echo "fixauth: unknown argument: $arg" >&2
+      exit 2
+      ;;
+  esac
+done
 
-if [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; then
+gpg_tty="$(tty 2>/dev/null)" || gpg_tty=""
+if $force_tty && [ -z "$gpg_tty" ]; then
+  echo "fixauth: --tty requires a terminal" >&2
+  exit 1
+fi
+export GPG_TTY="$gpg_tty"
+
+agent_socket_units() {
+  systemctl --user list-unit-files 'gpg-agent*.socket' --no-legend 2>/dev/null | awk '{ print $1 }'
+}
+
+kill_agent() {
+  gpg-connect-agent KILLAGENT /bye &>/dev/null || true
+}
+
+start_agent_sockets() {
+  local unit
+  while read -r unit; do
+    [ -n "$unit" ] || continue
+    systemctl --user is-enabled --quiet "$unit" || continue
+    systemctl --user start "$unit" || { echo "fixauth: failed to start $unit" >&2; return 1; }
+  done <<<"$(agent_socket_units)"
+}
+
+# gpg-agent forks pinentry with its own environment, so exporting GPG_TTY
+# cannot override pinentry's backend choice. A terminal pinentry needs an agent
+# launched with an explicit pinentry program, which in turn needs the
+# systemd-supervised agent and every one of its sockets out of the way.
+if $force_tty; then
+  tty_pinentry="$(command -v pinentry-curses || command -v pinentry-tty || true)"
+  if [ -z "$tty_pinentry" ]; then
+    echo "fixauth: no terminal pinentry (pinentry-curses or pinentry-tty) found" >&2
+    exit 1
+  fi
+  units="$(agent_socket_units)"
+  kill_agent
+  if [ -n "$units" ]; then
+    # shellcheck disable=SC2086 # unit names are whitespace separated by design
+    systemctl --user stop $units gpg-agent.service &>/dev/null || true
+  fi
+  if ! gpg-agent --daemon --pinentry-program "$tty_pinentry" --enable-ssh-support >/dev/null; then
+    echo "fixauth: could not start gpg-agent with $tty_pinentry" >&2
+    kill_agent
+    [ -n "$units" ] && start_agent_sockets
+    exit 1
+  fi
+  # --no-autostart: a silent agent death must not be papered over by a fresh
+  # default-pinentry agent, which would look like success.
+  agent_pid="$(gpg-connect-agent --no-autostart 'GETINFO pid' /bye 2>/dev/null | awk '/^D /{ print $2 }')" || agent_pid=""
+  if [ -z "$agent_pid" ] ||
+    { [ -r "/proc/$agent_pid/cmdline" ] && ! tr '\0' ' ' <"/proc/$agent_pid/cmdline" | grep -qF -- "$tty_pinentry"; }; then
+    echo "fixauth: gpg-agent did not come up running $tty_pinentry" >&2
+    kill_agent
+    [ -n "$units" ] && start_agent_sockets
+    exit 1
+  fi
+  gpg-connect-agent --no-autostart UPDATESTARTUPTTY /bye &>/dev/null ||
+    echo "fixauth: could not set the agent startup tty; SSH prompts may not reach this terminal" >&2
+else
+  kill_agent
+  if [ -n "$(agent_socket_units)" ]; then
+    # Stop before starting: a socket unit can still hold an unlinked inode
+    # after a manual agent took over its path, and only a restart rebinds it.
+    units="$(agent_socket_units)"
+    # shellcheck disable=SC2086
+    systemctl --user stop $units gpg-agent.service &>/dev/null || true
+    systemctl --user reset-failed gpg-agent.service &>/dev/null || true
+    start_agent_sockets
+  fi
+  gpg-connect-agent UPDATESTARTUPTTY /bye &>/dev/null ||
+    echo "fixauth: could not update the gpg-agent startup tty" >&2
+fi
+
+if ! $force_tty && { [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; }; then
   echo "unset GPG_TTY"
 else
-  echo "export GPG_TTY='$GPG_TTY'"
+  echo "export GPG_TTY='$gpg_tty'"
 fi
 echo "export SSH_AUTH_SOCK='$(gpgconf --list-dirs agent-ssh-socket)'"
