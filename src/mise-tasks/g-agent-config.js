@@ -33,12 +33,35 @@ async function patchCodex() {
   console.log(`Updated ${path}`);
 }
 
+/** Default provider/model pair; opencode stores it as the single `provider/model` string. */
+const DEFAULT_PROVIDER = "opencode-go";
+const DEFAULT_MODEL = "deepseek-v4.1-flash";
+const DEFAULT_AGENT_MODEL = `${DEFAULT_PROVIDER}/${DEFAULT_MODEL}`;
+
+function isBlank(value) {
+  return typeof value !== "string" || value.trim() === "";
+}
+
+/** Raise Pi's thinking level and give it a default provider and model, leaving configured values alone. */
 async function patchPi() {
   const path = join(home(), ".pi/agent/settings.json");
   const settings = await readConfig(path, () => ({}));
-  if (settings.defaultThinkingLevel === "high") return;
 
-  settings.defaultThinkingLevel = "high";
+  let changed = false;
+  if (settings.defaultThinkingLevel !== "high") {
+    settings.defaultThinkingLevel = "high";
+    changed = true;
+  }
+  if (isBlank(settings.defaultProvider)) {
+    settings.defaultProvider = DEFAULT_PROVIDER;
+    changed = true;
+  }
+  if (isBlank(settings.defaultModel)) {
+    settings.defaultModel = DEFAULT_MODEL;
+    changed = true;
+  }
+  if (!changed) return;
+
   await mkdir(dirname(path), { recursive: true });
   await Bun.write(path, `${JSON.stringify(settings, null, 2)}\n`);
   console.log(`Updated ${path}`);
@@ -170,8 +193,6 @@ async function patchPiModels() {
   console.log(`Updated ${path}`);
 }
 
-const OPENCODE_DEFAULT_MODEL = "opencode-go/deepseek-v4.1-flash";
-
 /**
  * Default opencode's model, and point its alibaba-cn provider at Aliyun's
  * OpenAI-compatible endpoint when the secret is one.
@@ -190,7 +211,7 @@ async function patchOpencode() {
   const hasModel =
     config.model != null && (typeof config.model !== "string" || config.model.trim() !== "");
   if (!hasModel) {
-    config.model = OPENCODE_DEFAULT_MODEL;
+    config.model = DEFAULT_AGENT_MODEL;
     changed = true;
   }
 
