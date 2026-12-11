@@ -68,6 +68,9 @@ test("patchAgents creates missing configs of installed agents", async () => {
   expect(await Bun.file(join(home, ".pi/agent/settings.json")).json()).toEqual({
     defaultThinkingLevel: "high",
   });
+  expect(await Bun.file(join(home, ".pi/agent/advisor.json")).json()).toEqual({
+    advisor: "anthropic/claude-fable-5-2",
+  });
 });
 
 test("patchAgents skips agents whose CLI is absent", async () => {
@@ -77,6 +80,7 @@ test("patchAgents skips agents whose CLI is absent", async () => {
   for (const path of [
     ".pi/agent/settings.json",
     ".pi/agent/models.json",
+    ".pi/agent/advisor.json",
     ".config/opencode/opencode.jsonc",
     ".config/opencode/cli.json",
   ]) {
@@ -134,6 +138,23 @@ test("an Aliyun endpoint gives pi the qwen4-max catalog entry", async () => {
   const written = await Bun.file(settingsPath).text();
   await patchAgents(whichOf(["pi"]));
   expect(await Bun.file(settingsPath).text()).toEqual(written);
+});
+
+test("patchAgents fills in a missing advisor without touching a configured one", async () => {
+  const path = join(home, ".pi/agent/advisor.json");
+  await mkdir(dirname(path), { recursive: true });
+
+  await Bun.write(path, JSON.stringify({ advisorActivation: "session" }));
+  await patchAgents(whichOf(["pi"]));
+  expect(await Bun.file(path).json()).toEqual({
+    advisorActivation: "session",
+    advisor: "anthropic/claude-fable-5-2",
+  });
+
+  await Bun.write(path, JSON.stringify({ advisor: "openai/gpt-5", advisorActivation: "session" }));
+  const before = await Bun.file(path).text();
+  await patchAgents(whichOf(["pi"]));
+  expect(await Bun.file(path).text()).toEqual(before);
 });
 
 test("patchAgents keeps existing settings and is idempotent", async () => {

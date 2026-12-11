@@ -44,6 +44,20 @@ async function patchPi() {
   console.log(`Updated ${path}`);
 }
 
+const PI_ADVISOR_MODEL = "anthropic/claude-fable-5-2";
+
+/** Give Pi's advisor plugin a default model unless one is already configured. */
+async function patchPiAdvisor() {
+  const path = join(home(), ".pi/agent/advisor.json");
+  const config = await readConfig(path, () => ({}));
+  if (typeof config.advisor === "string" && config.advisor.trim() !== "") return;
+
+  config.advisor = PI_ADVISOR_MODEL;
+  await mkdir(dirname(path), { recursive: true });
+  await Bun.write(path, `${JSON.stringify(config, null, 2)}\n`);
+  console.log(`Updated ${path}`);
+}
+
 /** Limits and pricing from models.dev's alibaba-cn catalog; compat follows Pi's per-family provider data. */
 const ALIBABA_CN_MODELS = [
   {
@@ -270,7 +284,7 @@ async function scrubUlanziHooks() {
 /** Config patchers grouped by the CLI that owns them. */
 const AGENT_PATCHES = [
   { command: "codex", patch: [patchCodex] },
-  { command: "pi", patch: [patchPi, patchPiModels] },
+  { command: "pi", patch: [patchPi, patchPiAdvisor, patchPiModels] },
   { command: "opencode", patch: [patchOpencode, patchOpencodeCli] },
 ];
 
