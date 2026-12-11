@@ -170,23 +170,42 @@ async function patchPiModels() {
   console.log(`Updated ${path}`);
 }
 
-/** Point the alibaba-cn provider at Aliyun's OpenAI-compatible endpoint when the secret is one. */
+const OPENCODE_DEFAULT_MODEL = "opencode-go/deepseek-v4.1-flash";
+
+/**
+ * Default opencode's model, and point its alibaba-cn provider at Aliyun's
+ * OpenAI-compatible endpoint when the secret is one.
+ */
 async function patchOpencode() {
   const { baseURL } = await getOpenAICredentials();
-  if (!isAliyunEndpoint(baseURL)) return;
-
   const path = join(home(), ".config/opencode/opencode.jsonc");
   const config = await readConfig(path, () => ({
     $schema: "https://opencode.ai/config.json",
     mcp: {},
     plugin: [],
   }));
-  const providers = (config.providers ??= {});
-  const provider = (providers["alibaba-cn"] ??= {});
-  const settings = (provider.settings ??= {});
-  if (settings.baseURL === baseURL) return;
 
-  settings.baseURL = baseURL;
+  let changed = false;
+  // An object model (`{providerID, model}`) is a set model too; only fill in a missing or blank one.
+  const hasModel =
+    config.model != null && (typeof config.model !== "string" || config.model.trim() !== "");
+  if (!hasModel) {
+    config.model = OPENCODE_DEFAULT_MODEL;
+    changed = true;
+  }
+
+  if (isAliyunEndpoint(baseURL)) {
+    const providers = (config.providers ??= {});
+    const provider = (providers["alibaba-cn"] ??= {});
+    const settings = (provider.settings ??= {});
+    if (settings.baseURL !== baseURL) {
+      settings.baseURL = baseURL;
+      changed = true;
+    }
+  }
+
+  if (!changed) return;
+
   await mkdir(dirname(path), { recursive: true });
   await Bun.write(path, `${JSON.stringify(config, null, 2)}\n`);
   console.log(`Updated ${path}`);

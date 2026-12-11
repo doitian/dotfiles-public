@@ -88,7 +88,7 @@ test("patchAgents skips agents whose CLI is absent", async () => {
   }
 });
 
-test("a non-Aliyun endpoint only patches opencode's cli.json", async () => {
+test("a non-Aliyun endpoint sets opencode's default model and patches its cli.json", async () => {
   await patchAgents(whichOf(["opencode"]));
 
   expect(await Bun.file(join(home, ".config/opencode/cli.json")).json()).toMatchObject({
@@ -96,7 +96,22 @@ test("a non-Aliyun endpoint only patches opencode's cli.json", async () => {
     keybinds: { "prompt.editor": "ctrl+g" },
     tabs: { mode: "off" },
   });
-  expect(await exists(join(home, ".config/opencode/opencode.jsonc"))).toBe(false);
+  const config = await Bun.file(join(home, ".config/opencode/opencode.jsonc")).json();
+  expect(config.model).toBe("opencode-go/deepseek-v4.1-flash");
+  expect(config.providers).toBeUndefined();
+});
+
+test("patchAgents keeps an opencode model that is already set", async () => {
+  const path = join(home, ".config/opencode/opencode.jsonc");
+  await mkdir(dirname(path), { recursive: true });
+
+  for (const model of ["anthropic/claude-sonnet-5-5", { providerID: "openai", model: "gpt-6.1-sol" }]) {
+    await Bun.write(path, JSON.stringify({ model }));
+
+    await patchAgents(whichOf(["opencode"]));
+
+    expect(await Bun.file(path).json()).toEqual({ model });
+  }
 });
 
 test("an Aliyun endpoint gives pi the qwen4-max catalog entry", async () => {
