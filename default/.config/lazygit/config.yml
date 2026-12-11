@@ -18,6 +18,7 @@ git:
       name: color-words
 gui:
   language: "en"
+  commitGraphStyle: classic
   commandLogSize: 2
   expandFocusedSidePanel: true
   scrollHeight: 20
