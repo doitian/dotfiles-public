@@ -67,6 +67,8 @@ test("patchAgents creates missing configs of installed agents", async () => {
   expect(codex.sandbox_workspace_write.writable_roots).toEqual([mbxCacheRoot()]);
   expect(await Bun.file(join(home, ".pi/agent/settings.json")).json()).toEqual({
     defaultThinkingLevel: "high",
+    defaultProvider: "opencode-go",
+    defaultModel: "deepseek-v4.1-flash",
   });
   expect(await Bun.file(join(home, ".pi/agent/advisor.json")).json()).toEqual({
     advisor: "anthropic/claude-fable-5-2",
@@ -114,6 +116,24 @@ test("patchAgents keeps an opencode model that is already set", async () => {
   }
 });
 
+test("patchAgents fills in pi's default provider and model when unset", async () => {
+  const path = join(home, ".pi/agent/settings.json");
+  await mkdir(dirname(path), { recursive: true });
+
+  await Bun.write(path, JSON.stringify({ defaultProvider: "", defaultModel: "" }));
+  await patchAgents(whichOf(["pi"]));
+  expect(await Bun.file(path).json()).toEqual({
+    defaultThinkingLevel: "high",
+    defaultProvider: "opencode-go",
+    defaultModel: "deepseek-v4.1-flash",
+  });
+
+  const kept = { defaultProvider: "alibaba-cn", defaultModel: "deepseek-v4.1-flash-1017" };
+  await Bun.write(path, JSON.stringify(kept));
+  await patchAgents(whichOf(["pi"]));
+  expect(await Bun.file(path).json()).toEqual({ ...kept, defaultThinkingLevel: "high" });
+});
+
 test("an Aliyun endpoint gives pi the qwen4-max catalog entry", async () => {
   process.env.OPENAI_BASE_URL = "https://llm-test.cn-beijing.maas.aliyuncs.com/compatible-mode/v1";
   const settingsPath = join(home, ".pi/agent/settings.json");
@@ -147,6 +167,7 @@ test("an Aliyun endpoint gives pi the qwen4-max catalog entry", async () => {
   expect(await Bun.file(settingsPath).json()).toEqual({
     theme: "light",
     defaultThinkingLevel: "high",
+    defaultProvider: "opencode-go",
     defaultModel: "qwen3.8-max",
   });
 
@@ -182,7 +203,12 @@ test("patchAgents keeps existing settings and is idempotent", async () => {
 
   await patchAgents(which);
   const settings = Bun.file(join(home, ".pi/agent/settings.json"));
-  const kept = { defaultThinkingLevel: "high", theme: "dark" };
+  const kept = {
+    defaultThinkingLevel: "high",
+    defaultProvider: "opencode-go",
+    defaultModel: "deepseek-v4.1-flash",
+    theme: "dark",
+  };
   await settings.write(JSON.stringify(kept));
   const before = await Promise.all(paths.map((path) => Bun.file(path).text()));
 
