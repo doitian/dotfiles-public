@@ -116,7 +116,7 @@ test("patchAgents keeps an opencode model that is already set", async () => {
   }
 });
 
-test("patchAgents fills in pi's default provider and model when unset", async () => {
+test("patchAgents fills in pi's default provider and model only when both are unset", async () => {
   const path = join(home, ".pi/agent/settings.json");
   await mkdir(dirname(path), { recursive: true });
 
@@ -128,10 +128,15 @@ test("patchAgents fills in pi's default provider and model when unset", async ()
     defaultModel: "deepseek-v4.1-flash",
   });
 
-  const kept = { defaultProvider: "alibaba-cn", defaultModel: "deepseek-v4.1-flash-1017" };
-  await Bun.write(path, JSON.stringify(kept));
-  await patchAgents(whichOf(["pi"]));
-  expect(await Bun.file(path).json()).toEqual({ ...kept, defaultThinkingLevel: "high" });
+  for (const configured of [
+    { defaultProvider: "alibaba-cn", defaultModel: "deepseek-v4.1-flash-1017" },
+    { defaultProvider: "alibaba-cn" },
+    { defaultModel: "qwen3.8-max" },
+  ]) {
+    await Bun.write(path, JSON.stringify(configured));
+    await patchAgents(whichOf(["pi"]));
+    expect(await Bun.file(path).json()).toEqual({ ...configured, defaultThinkingLevel: "high" });
+  }
 });
 
 test("an Aliyun endpoint gives pi the qwen4-max catalog entry", async () => {
@@ -167,7 +172,6 @@ test("an Aliyun endpoint gives pi the qwen4-max catalog entry", async () => {
   expect(await Bun.file(settingsPath).json()).toEqual({
     theme: "light",
     defaultThinkingLevel: "high",
-    defaultProvider: "opencode-go",
     defaultModel: "qwen3.8-max",
   });
 

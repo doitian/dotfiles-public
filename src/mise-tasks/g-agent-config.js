@@ -42,7 +42,7 @@ function isBlank(value) {
   return typeof value !== "string" || value.trim() === "";
 }
 
-/** Raise Pi's thinking level and give it a default provider and model, leaving configured values alone. */
+/** Raise Pi's thinking level, and give it a default provider and model when neither is configured. */
 async function patchPi() {
   const path = join(home(), ".pi/agent/settings.json");
   const settings = await readConfig(path, () => ({}));
@@ -52,11 +52,8 @@ async function patchPi() {
     settings.defaultThinkingLevel = "high";
     changed = true;
   }
-  if (isBlank(settings.defaultProvider)) {
+  if (isBlank(settings.defaultProvider) && isBlank(settings.defaultModel)) {
     settings.defaultProvider = DEFAULT_PROVIDER;
-    changed = true;
-  }
-  if (isBlank(settings.defaultModel)) {
     settings.defaultModel = DEFAULT_MODEL;
     changed = true;
   }
