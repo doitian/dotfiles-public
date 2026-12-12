@@ -62,6 +62,8 @@ printf '%s\n' "cd app" "git pull" | hcs send
 Arguments are joined with spaces. Without a command, `hcs send` reads stdin and
 types each non-blank line as it arrives, looking the group's shells up again
 before every line, so a shell that vanishes mid-run is skipped and reported.
+A line that starts with `<hc ` is a note a child terminal sends to its own
+parent rather than a command, so the interactive mode ignores it.
 
 Each send is one pasted line plus Enter: it does not wait for the command and
 cannot drive a full-screen program. Exit status is nonzero when a send failed

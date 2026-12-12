@@ -698,6 +698,20 @@ test("send without a command sends each stdin line as it arrives", async () => {
   ]);
 });
 
+test("send ignores stdin lines that start with <hc as notes to a parent", async () => {
+  const result = await run(["send"], {
+    stdin: "<hc from t7 note>\necho one\n<hc another>\n",
+    env: { HCS_LS: lives("t1", "d7l/t2") },
+  });
+
+  expect(result.code).toBe(0);
+  const sends = result.calls.filter((call) => call.args[0] === "send").map((call) => call.args);
+  expect(sends).toEqual([
+    ["send", "t1", "--", "echo one"],
+    ["send", "d7l/t2", "--", "echo one"],
+  ]);
+});
+
 test("send looks up the group's shells again before each stdin line", async () => {
   const sequence = [
     JSON.parse(lives("t1", "d7l/t2")).terminals,

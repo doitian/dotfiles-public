@@ -19,8 +19,10 @@
  * `ls` prints the group's live shells.
  * `send` types a command into every shell and presses Enter; without a
  * command it sends each line read from stdin as it arrives, looking up the
- * group's live shells again before every line. `--no-notes` sends the text
- * without the note wrapper herdr-core puts around messages to agents.
+ * group's live shells again before every line, and ignoring lines that start
+ * with `<hc `, which are notes from a child terminal back to its own parent.
+ * `--no-notes` sends the text without the note wrapper herdr-core puts around
+ * messages to agents.
  *
  * `--on` takes machine names and `!name` to leave a machine out.
  *
@@ -41,6 +43,7 @@ import { readLines } from "./lib/io.js";
 const LABEL = "hcs";
 const LABEL_PWD = "hcs.pwd";
 const PANE_PREFIX = "[hcs] ";
+const NOTE_PREFIX = "<hc ";
 const LOCAL = "local";
 
 const usage = `Usage: hcs new  [--on local,d7l] [--on !wsl] [--no-notify] [--open]
@@ -59,7 +62,8 @@ const usage = `Usage: hcs new  [--on local,d7l] [--on !wsl] [--no-notify] [--ope
   ls     List the group's live shells.
   send   Type the command into every shell and press Enter. Without a command,
          send each line read from stdin as it arrives, looking up the group's
-         live shells again before every line.
+         live shells again before every line. Lines that start with "<hc ",
+         notes a child terminal sends to its own parent, are ignored.
 
 Options:
   --on HOSTS      Machines to start shells on, comma separated and repeatable;
@@ -1008,6 +1012,9 @@ async function cmdSend(options) {
     await readLines(
       async (line) => {
         lines += 1;
+        // Notes a child terminal sends back to its own parent are not commands
+        // for these shells.
+        if (line.startsWith(NOTE_PREFIX)) return;
         // Shells come and go while this runs, so look them up again per line.
         let children;
         try {
