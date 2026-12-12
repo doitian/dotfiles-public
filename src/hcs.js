@@ -13,7 +13,8 @@
  *
  * `new` starts a default shell on this computer and every connected machine.
  * `open` shows each shell in a pane right of this terminal, stacked vertically
- * with equal heights, then puts focus back here.
+ * with equal heights, names each pane `[hcs] MACHINE`, then puts focus back
+ * here.
  * `close` closes those panes and then ends the shells.
  * `ls` prints the group's live shells.
  * `send` types a command into every shell and presses Enter; without a
@@ -39,6 +40,7 @@ import { readLines } from "./lib/io.js";
 
 const LABEL = "hcs";
 const LABEL_PWD = "hcs.pwd";
+const PANE_PREFIX = "[hcs] ";
 const LOCAL = "local";
 
 const usage = `Usage: hcs new  [--on local,d7l] [--on !wsl] [--no-notify] [--open]
@@ -51,7 +53,8 @@ const usage = `Usage: hcs new  [--on local,d7l] [--on !wsl] [--no-notify] [--ope
 
   new    Start a default shell on this computer and every connected machine.
   open   Show each shell in a pane right of this terminal, stacked with equal
-         heights, then put focus back in this terminal.
+         heights, name each pane [hcs] and its machine, then put focus back in
+         this terminal.
   close  Close those panes, then end the shells.
   ls     List the group's live shells.
   send   Type the command into every shell and press Enter. Without a command,
@@ -603,6 +606,21 @@ async function appSnapshot() {
   return { ls, status };
 }
 
+async function namePane(pane, machine) {
+  try {
+    await herdrJson([
+      "do",
+      "pane.rename",
+      "--pane",
+      pane,
+      "--name",
+      `${PANE_PREFIX}${machine}`,
+    ]);
+  } catch (err) {
+    console.error(`hcs: cannot name ${pane}: ${err.message}`);
+  }
+}
+
 async function focusPane(pane) {
   try {
     await herdrJson(["do", "pane.focus", "--pane", pane]);
@@ -827,6 +845,7 @@ async function cmdOpen(options) {
       stacked = true;
       created.push({ pane: result.pane, terminal: result.terminal, child: child.address });
       panes.push({ pane: result.pane, terminal: result.terminal, child: child.address });
+      await namePane(result.pane, child.machine);
       console.log(`opened ${child.address} in pane ${result.pane}`);
     } catch (err) {
       openFailed = true;

@@ -43,7 +43,8 @@ hcs send  [--group NAME] [--no-notes] < commands
   `MACHINE=PATH` for one. A folder inside this computer's home becomes the
   same folder inside each machine's home. Default: the current folder.
 - `--open` shows each shell in a pane right of this terminal, stacked with
-  equal heights; `hcs open` does the same later.
+  equal heights, each pane named `[hcs] ` plus its machine; `hcs open` does the
+  same later.
 - `--no-notify` (with `new`) stops hc from typing notes about these shells
   into this terminal.
 - `--no-notes` (with `send`) unsets `$HC_TERMINAL_ID` for the send, so hc

@@ -230,6 +230,16 @@ const herdrFixture = [
   "  process.exit(0);",
   "}",
   "",
+  'if (args[0] === "do" && args[1] === "pane.rename") {',
+  '  const failing = (env.HCS_FAIL_PANE_RENAME || "").split(",").filter(Boolean);',
+  '  if (failing.includes(option("--pane"))) {',
+  '    process.stdout.write(JSON.stringify({ error: "rename failed" }));',
+  "    process.exit(1);",
+  "  }",
+  '  process.stdout.write(\'{"ok":true}\');',
+  "  process.exit(0);",
+  "}",
+  "",
   'if (args[0] === "do" && args[1] === "pane.focus") {',
   '  process.stdout.write(\'{"ok":true}\');',
   "  process.exit(0);",
@@ -287,6 +297,12 @@ function optionOf(args, name) {
 function splitsOf(result) {
   return result.calls
     .filter((call) => call.bin === "herdr-app" && call.args[1] === "pane.split")
+    .map((call) => call.args);
+}
+
+function renamesOf(result) {
+  return result.calls
+    .filter((call) => call.bin === "herdr-app" && call.args[1] === "pane.rename")
     .map((call) => call.args);
 }
 
@@ -550,6 +566,35 @@ test("new --open shows the new shells in panes", async () => {
     ["do", "pane.split", "--direction", "right", "--pane", "paneA", "--argv", '["hc","attach","t1"]'],
     ["do", "pane.split", "--direction", "down", "--pane", "pane1", "--argv", '["hc","attach","d7l/t2"]'],
   ]);
+});
+
+test("open names each pane [hcs] plus its machine", async () => {
+  const result = await run(["new", "--open"], {
+    env: {
+      HCS_MACHINES: JSON.stringify({ machines: [machine("d7l")] }),
+      HCS_HOMES: JSON.stringify({ d7l: "/home/ian" }),
+    },
+  });
+
+  expect(result.code).toBe(0);
+  expect(renamesOf(result)).toEqual([
+    ["do", "pane.rename", "--pane", "pane1", "--name", "[hcs] local"],
+    ["do", "pane.rename", "--pane", "pane2", "--name", "[hcs] d7l"],
+  ]);
+});
+
+test("a pane that cannot be named leaves the shell open", async () => {
+  const result = await run(["new", "--open"], {
+    env: {
+      HCS_MACHINES: JSON.stringify({ machines: [machine("d7l")] }),
+      HCS_HOMES: JSON.stringify({ d7l: "/home/ian" }),
+      HCS_FAIL_PANE_RENAME: "pane1",
+    },
+  });
+
+  expect(result.code).toBe(0);
+  expect(result.stderr).toContain("cannot name pane1");
+  expect((await readState()).panes.map((pane) => pane.child)).toEqual(["t1", "d7l/t2"]);
 });
 
 test("a machine named in --on that is not connected is an error", async () => {
