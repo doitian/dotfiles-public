@@ -41,6 +41,20 @@ const hcFixture = [
   '  try { return JSON.parse(readFileSync(env.HCS_REGISTRY, "utf8")); } catch { return []; }',
   "}",
   "",
+  "function readSequence() {",
+  '  if (!env.HCS_LS_SEQ) return null;',
+  '  try { return JSON.parse(readFileSync(env.HCS_LS_SEQ, "utf8")); } catch { return null; }',
+  "}",
+  "",
+  "function nextSequenceIndex() {",
+  '  const counter = env.HCS_LS_SEQ_COUNTER;',
+  "  if (!counter) return 0;",
+  "  let value = 0;",
+  '  try { value = Number(readFileSync(counter, "utf8")); } catch {}',
+  '  writeFileSync(counter, String(value + 1));',
+  "  return value;",
+  "}",
+  "",
   'if (args[0] === "machine" && args[1] === "ls") {',
   '  process.stdout.write(env.HCS_MACHINES || \'{"machines":[]}\');',
   "  process.exit(0);",
@@ -49,7 +63,12 @@ const hcFixture = [
   'if (args[0] === "ls") {',
   '  const labelIndex = args.indexOf("--label");',
   '  const filter = labelIndex === -1 ? null : args[labelIndex + 1].split("=");',
-  "  const extras = env.HCS_LS ? JSON.parse(env.HCS_LS).terminals : [];",
+  "  const sequence = readSequence();",
+  "  const step = sequence",
+  '    ? sequence[Math.min(nextSequenceIndex(), sequence.length - 1)]',
+  "    : null;",
+  '  if (step && step.error) fail(1, step.error);',
+  '  const extras = step ?? (env.HCS_LS ? JSON.parse(env.HCS_LS).terminals : []);',
   "  const terminals = [...readRegistry(), ...extras];",
   "  const shown = filter",
   '    ? terminals.filter((terminal) => terminal.labels && terminal.labels[filter[0]] === filter.slice(1).join("="))',
@@ -347,6 +366,7 @@ async function run(args, options = {}) {
     HCS_PX_PER_ROW: "20",
     HCS_COUNTER: join(root, `${crypto.randomUUID()}.counter`),
     HCS_HERDR_COUNTER: join(root, `${crypto.randomUUID()}.counter`),
+    HCS_LS_SEQ_COUNTER: join(root, `${crypto.randomUUID()}.counter`),
     ...options.env,
   };
   const pathKey = Object.keys(spawnEnv).find((key) => key.toUpperCase() === "PATH") ?? "PATH";
@@ -512,6 +532,75 @@ test("send without a command sends each stdin line as it arrives", async () => {
     ["send", "t1", "--", "echo two"],
     ["send", "d7l/t2", "--", "echo two"],
   ]);
+});
+
+test("send looks up the group's shells again before each stdin line", async () => {
+  const sequence = [
+    JSON.parse(lives("t1", "d7l/t2")).terminals,
+    JSON.parse(lives("t1", "d7l/t2")).terminals,
+    JSON.parse(lives("t1")).terminals,
+    JSON.parse(lives("t1", "d7l/t3")).terminals,
+  ];
+  const seqPath = join(root, `${crypto.randomUUID()}.ls.json`);
+  await writeFile(seqPath, JSON.stringify(sequence));
+
+  const result = await run(["send"], {
+    stdin: "echo one\necho two\necho three\n",
+    env: { HCS_LS_SEQ: seqPath },
+  });
+
+  expect(result.code).toBe(0);
+  const sends = result.calls.filter((call) => call.args[0] === "send").map((call) => call.args);
+  expect(sends).toEqual([
+    ["send", "t1", "--", "echo one"],
+    ["send", "d7l/t2", "--", "echo one"],
+    ["send", "t1", "--", "echo two"],
+    ["send", "t1", "--", "echo three"],
+    ["send", "d7l/t3", "--", "echo three"],
+  ]);
+});
+
+test("send reports lines that had no shells left in the group", async () => {
+  const seqPath = join(root, `${crypto.randomUUID()}.ls.json`);
+  await writeFile(
+    seqPath,
+    JSON.stringify([JSON.parse(lives("t1")).terminals, [], []]),
+  );
+
+  const result = await run(["send"], {
+    stdin: "echo one\necho two\n",
+    env: { HCS_LS_SEQ: seqPath },
+  });
+
+  expect(result.code).toBe(1);
+  expect(result.stderr).toContain('line 1 skipped: no shells in group "t4w"');
+  expect(result.stderr).toContain("2 line(s) had no shells");
+  expect(result.calls.filter((call) => call.args[0] === "send")).toHaveLength(0);
+});
+
+test("send reports a line whose shell lookup failed", async () => {
+  const seqPath = join(root, `${crypto.randomUUID()}.ls.json`);
+  await writeFile(
+    seqPath,
+    JSON.stringify([
+      JSON.parse(lives("t1")).terminals,
+      { error: "core is down" },
+      JSON.parse(lives("t1")).terminals,
+    ]),
+  );
+
+  const result = await run(["send"], {
+    stdin: "echo one\necho two\n",
+    env: { HCS_LS_SEQ: seqPath },
+  });
+
+  expect(result.code).toBe(1);
+  expect(result.stderr).toContain(
+    'line 1 skipped: hc ls failed: {"error":{"kind":"failed","message":"core is down"}}',
+  );
+  expect(result.stderr).toContain("1 line(s) could not look up the group");
+  const sends = result.calls.filter((call) => call.args[0] === "send").map((call) => call.args);
+  expect(sends).toEqual([["send", "t1", "--", "echo two"]]);
 });
 
 test("ls lists the group's shells with machine and folder", async () => {

@@ -16,7 +16,8 @@
  * `close` closes those panes and then ends the shells.
  * `ls` prints the group's live shells.
  * `send` types a command into every shell and presses Enter; without a
- * command it sends each line read from stdin as it arrives.
+ * command it sends each line read from stdin as it arrives, looking up the
+ * group's live shells again before every line.
  *
  * Shells carry the label hcs=<group>. The group is $HC_TERMINAL_ID
  * unless --group says otherwise, so commands from the same terminal act on the
@@ -48,7 +49,8 @@ const usage = `Usage: hcs new  [--on local,d7l] [--pwd PATH|MACHINE=PATH] [--ope
   close  Close those panes, then end the shells.
   ls     List the group's live shells.
   send   Type the command into every shell and press Enter. Without a command,
-         send each line read from stdin as it arrives.
+         send each line read from stdin as it arrives, looking up the group's
+         live shells again before every line.
 
 Options:
   --on HOSTS      Machines to start shells on, comma separated and repeatable.
@@ -918,30 +920,49 @@ async function cmdClose(options) {
 
 async function cmdSend(options) {
   const group = resolveGroup(options.group);
-  const { children } = await groupChildren(group);
-  if (children.length === 0) {
+  const first = await groupChildren(group);
+  if (first.children.length === 0) {
     throw new UserError(`no shells in group "${group}"; run \`hcs new\` first`);
   }
 
   const failures = [];
+  let missing = 0;
+  let unresolved = 0;
   if (options.text.length > 0) {
     const text = options.text.join(" ").trim();
     if (!text) throw new UserError("nothing to send");
-    await sendText(children, text, failures);
+    await sendText(first.children, text, failures);
   } else {
     let lines = 0;
     await readLines(
       async (line) => {
         lines += 1;
+        // Shells come and go while this runs, so look them up again per line.
+        let children;
+        try {
+          ({ children } = await groupChildren(group));
+        } catch (err) {
+          if (!(err instanceof UserError)) throw err;
+          unresolved += 1;
+          console.error(`hcs: line ${lines} skipped: ${err.message}`);
+          return;
+        }
+        if (children.length === 0) {
+          missing += 1;
+          console.error(`hcs: line ${lines} skipped: no shells in group "${group}"`);
+          return;
+        }
         await sendText(children, line, failures);
       },
       { prompt: "> " },
     );
     if (lines === 0) throw new UserError("nothing to send");
   }
-  if (failures.length > 0) {
-    throw new UserError(`${failures.length} send(s) failed`);
-  }
+  const problems = [];
+  if (failures.length > 0) problems.push(`${failures.length} send(s) failed`);
+  if (missing > 0) problems.push(`${missing} line(s) had no shells`);
+  if (unresolved > 0) problems.push(`${unresolved} line(s) could not look up the group`);
+  if (problems.length > 0) throw new UserError(problems.join("; "));
 }
 
 async function sendText(children, text, failures) {
