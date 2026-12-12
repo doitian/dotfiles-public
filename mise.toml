@@ -1,5 +1,5 @@
 [env._]
-path = ["{{config_root}}/node_modules/.bin"]
+path = ["{{config_root}}/node_modules/.bin", "{{config_root}}/dist/mise-tasks"]
 
 [tasks."pre-commit:typos"]
 run = "typos"
@@ -9,7 +9,7 @@ depends = ["pre-commit:*"]
 
 [tasks.build]
 alias = "default"
-run = ["bun install", "bun run build", "rm -f .*.bun-build"]
+run = ["bun install", "bun run build", "g-agent-config"]
 sources = [
   "package.json",
   "bun.lock",
@@ -21,7 +21,7 @@ sources = [
 outputs = ["dist/**"]
 
 [tasks.clean]
-run = "rm -rf dist .*.bun-build"
+run = "bun run clean"
 
 [tasks.update-skills]
 description = "Update AI skills"

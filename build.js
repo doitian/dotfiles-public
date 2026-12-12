@@ -2,7 +2,7 @@
 /**
  * Compile each direct .js in src/ (and ../private/src/) to a standalone executable in dist/,
  * src/mise-tasks/ to dist/mise-tasks/, and src/niri-scripts/ to dist/ on Linux.
- * Run: bun run build
+ * Run: bun run build (or bun run clean to remove dist and leftover compile temp files).
  * Skips a target that is newer than its entry and every shared input (build.js, package.json,
  * bun.lock, src/lib/**), and removes outputs whose source no longer exists.
  */
@@ -117,6 +117,13 @@ async function buildIfStale(entries, outDir, sharedMtime, failures) {
   }
 }
 
+/** Removes the temporary `.*.bun-build` files Bun leaves next to compiled outputs. */
+function removeCompileTemps() {
+  for (const file of readdirSync(root)) {
+    if (file.startsWith(".") && file.endsWith(".bun-build")) rmSync(join(root, file), { force: true });
+  }
+}
+
 function pruneStale(entries, outDir) {
   if (!existsSync(outDir)) return;
   const names = new Set(entries.map((e) => e.name));
@@ -131,6 +138,12 @@ function pruneStale(entries, outDir) {
       console.warn(`Could not remove stale ${path}: ${err.message}`);
     }
   }
+}
+
+if (process.argv.includes("--clean")) {
+  rmSync(distDir, { recursive: true, force: true });
+  removeCompileTemps();
+  process.exit(0);
 }
 
 const sharedMtime = sharedInputMtime();
@@ -151,6 +164,7 @@ const miseTasksDistDir = join(distDir, "mise-tasks");
 const miseEntries = await scanEntries(join(root, "src", "mise-tasks"));
 await buildIfStale(miseEntries, miseTasksDistDir, sharedMtime, failures);
 pruneStale(miseEntries, miseTasksDistDir);
+removeCompileTemps();
 
 if (failures.length > 0) {
   console.error(`Build failed for ${failures.length} file(s):`);

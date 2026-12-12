@@ -8,6 +8,7 @@
     "check:mise": "bun run scripts/check-mise.js",
     "check:build": "bun run scripts/check-build.js",
     "build": "bun run build.js",
+    "clean": "bun run build.js --clean",
     "clear-secrets": "bun run scripts/clear-secrets.js",
     "ev-secrets": "bun run scripts/ev-secrets.js",
     "set-secret": "bun run scripts/set-secret.js"
