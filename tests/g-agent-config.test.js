@@ -11,6 +11,9 @@ const ENV_KEYS = [
   "APPDATA",
   "LOCALAPPDATA",
   "NO_SECRET_ENV_VAR",
+  "ANTHROPIC_API_KEY",
+  "ANTHROPIC_OAUTH_TOKEN",
+  "ANTHROPIC_AUTH_TOKEN",
   "OPENAI_BASE_URL",
   "OPENAI_API_KEY",
   "OPENAI_DEFAULT_MODEL",
@@ -28,6 +31,9 @@ beforeEach(async () => {
     APPDATA: join(home, "AppData", "Roaming"),
     LOCALAPPDATA: join(home, "AppData", "Local"),
     NO_SECRET_ENV_VAR: "",
+    ANTHROPIC_API_KEY: "",
+    ANTHROPIC_OAUTH_TOKEN: "",
+    ANTHROPIC_AUTH_TOKEN: "",
     OPENAI_BASE_URL: "https://api.openai.com/v1",
     OPENAI_API_KEY: "test-key",
     OPENAI_DEFAULT_MODEL: "gpt-5",
@@ -71,7 +77,7 @@ test("patchAgents creates missing configs of installed agents", async () => {
     defaultModel: "deepseek-v4.1-flash",
   });
   expect(await Bun.file(join(home, ".pi/agent/advisor.json")).json()).toEqual({
-    advisor: "anthropic/claude-fable-5-2",
+    advisor: "radius/gpt-6.2-sol",
   });
 });
 
@@ -180,6 +186,39 @@ test("an Aliyun endpoint gives pi the qwen4-max catalog entry", async () => {
   expect(await Bun.file(settingsPath).text()).toEqual(written);
 });
 
+test("patchAgents gives pi the Anthropic advisor when an Anthropic credential is available", async () => {
+  const path = join(home, ".pi/agent/advisor.json");
+  await mkdir(dirname(path), { recursive: true });
+
+  process.env.ANTHROPIC_API_KEY = "sk-ant-test";
+  await patchAgents(whichOf(["pi"]));
+  expect(await Bun.file(path).json()).toEqual({ advisor: "anthropic/claude-fable-5-2" });
+
+  await rm(path);
+  delete process.env.ANTHROPIC_API_KEY;
+  process.env.ANTHROPIC_AUTH_TOKEN = "test-token";
+  await patchAgents(whichOf(["pi"]));
+  expect(await Bun.file(path).json()).toEqual({ advisor: "anthropic/claude-fable-5-2" });
+});
+
+test("patchAgents reads a stored Anthropic login from pi's auth.json", async () => {
+  const authPath = join(home, ".pi/agent/auth.json");
+  const advisorPath = join(home, ".pi/agent/advisor.json");
+  await mkdir(dirname(authPath), { recursive: true });
+  await Bun.write(authPath, JSON.stringify({ radius: { type: "oauth" } }));
+
+  await patchAgents(whichOf(["pi"]));
+  expect(await Bun.file(advisorPath).json()).toEqual({ advisor: "radius/gpt-6.2-sol" });
+
+  await Bun.write(
+    authPath,
+    JSON.stringify({ radius: { type: "oauth" }, anthropic: { type: "api_key", key: "k" } }),
+  );
+  await rm(advisorPath);
+  await patchAgents(whichOf(["pi"]));
+  expect(await Bun.file(advisorPath).json()).toEqual({ advisor: "anthropic/claude-fable-5-2" });
+});
+
 test("patchAgents fills in a missing advisor without touching a configured one", async () => {
   const path = join(home, ".pi/agent/advisor.json");
   await mkdir(dirname(path), { recursive: true });
@@ -188,13 +227,32 @@ test("patchAgents fills in a missing advisor without touching a configured one",
   await patchAgents(whichOf(["pi"]));
   expect(await Bun.file(path).json()).toEqual({
     advisorActivation: "session",
-    advisor: "anthropic/claude-fable-5-2",
+    advisor: "radius/gpt-6.2-sol",
   });
 
   await Bun.write(path, JSON.stringify({ advisor: "openai/gpt-5", advisorActivation: "session" }));
   const before = await Bun.file(path).text();
   await patchAgents(whichOf(["pi"]));
   expect(await Bun.file(path).text()).toEqual(before);
+});
+
+test("patchAgents swaps an unusable Anthropic advisor for Radius", async () => {
+  const path = join(home, ".pi/agent/advisor.json");
+  await mkdir(dirname(path), { recursive: true });
+  await Bun.write(
+    path,
+    JSON.stringify({ advisor: "anthropic/claude-fable-5-2", advisorActivation: "session" }),
+  );
+
+  await patchAgents(whichOf(["pi"]));
+  expect(await Bun.file(path).json()).toEqual({
+    advisor: "radius/gpt-6.2-sol",
+    advisorActivation: "session",
+  });
+
+  const written = await Bun.file(path).text();
+  await patchAgents(whichOf(["pi"]));
+  expect(await Bun.file(path).text()).toEqual(written);
 });
 
 test("patchAgents keeps existing settings and is idempotent", async () => {

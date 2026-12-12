@@ -65,14 +65,31 @@ async function patchPi() {
 }
 
 const PI_ADVISOR_MODEL = "anthropic/claude-fable-5-2";
+const PI_ADVISOR_FALLBACK_MODEL = "radius/gpt-6.2-sol";
+const ANTHROPIC_ENV_VARS = ["ANTHROPIC_API_KEY", "ANTHROPIC_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN"];
 
-/** Give Pi's advisor plugin a default model unless one is already configured. */
+/** Pi can use Anthropic when a credential is stored in auth.json or supplied by the environment. */
+async function hasAnthropicCredentials() {
+  if (ANTHROPIC_ENV_VARS.some((name) => !isBlank(process.env[name]))) return true;
+  const auth = await readJsoncObject(join(home(), ".pi/agent/auth.json"));
+  return auth.anthropic != null;
+}
+
+/**
+ * Give Pi's advisor plugin a default model unless one is already configured, and replace the
+ * Anthropic default when Pi has no Anthropic credential.
+ */
 async function patchPiAdvisor() {
   const path = join(home(), ".pi/agent/advisor.json");
   const config = await readConfig(path, () => ({}));
-  if (typeof config.advisor === "string" && config.advisor.trim() !== "") return;
+  const anthropicAvailable = await hasAnthropicCredentials();
+  const preferred = anthropicAvailable ? PI_ADVISOR_MODEL : PI_ADVISOR_FALLBACK_MODEL;
+  const configured = isBlank(config.advisor) ? "" : config.advisor.trim();
+  // Keep a model the user chose, but replace the Anthropic default when it cannot be used.
+  const replaceable = configured === "" || (!anthropicAvailable && configured === PI_ADVISOR_MODEL);
+  if (!replaceable || config.advisor === preferred) return;
 
-  config.advisor = PI_ADVISOR_MODEL;
+  config.advisor = preferred;
   await mkdir(dirname(path), { recursive: true });
   await Bun.write(path, `${JSON.stringify(config, null, 2)}\n`);
   console.log(`Updated ${path}`);
