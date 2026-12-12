@@ -418,6 +418,21 @@ test("new starts a shell here and on connected machines, translating home folder
   expect((await readState()).children.map((child) => child.address)).toEqual(["t1", "d7l/t2"]);
 });
 
+test("a translated folder keeps its name case", async () => {
+  const project = join(fakeHome, "Documents", "Work");
+  await mkdir(project, { recursive: true });
+  const result = await run(["new", "--on", "d7l"], {
+    cwd: project,
+    env: {
+      HCS_MACHINES: JSON.stringify({ machines: [machine("d7l")] }),
+      HCS_HOMES: JSON.stringify({ d7l: "/home/ian" }),
+    },
+  });
+
+  expect(result.code).toBe(0);
+  expect(optionOf(runsOf(result)[0], "--cwd")).toBe("/home/ian/Documents/Work");
+});
+
 test("--on selects machines and --pwd sets folders per machine", async () => {
   const result = await run(
     ["new", "--on", "local,d7l", "--pwd", "/srv/all", "--pwd", "d7l=/opt/app"],

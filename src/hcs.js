@@ -293,12 +293,15 @@ function normalizeLocalPath(value) {
 /** Part of target below base, or null when target is outside base. */
 function homeRelative(target, base) {
   const fold = process.platform === "win32" ? (value) => value.toLowerCase() : (value) => value;
-  const normalizedBase = fold(normalizeLocalPath(base)).replace(/[\\/]+$/, "");
+  const normalizedBase = normalizeLocalPath(base).replace(/[\\/]+$/, "");
   if (!normalizedBase) return null;
-  const normalizedTarget = fold(normalizeLocalPath(target));
-  if (normalizedTarget === normalizedBase) return "";
+  const normalizedTarget = normalizeLocalPath(target);
+  const foldedBase = fold(normalizedBase);
+  const foldedTarget = fold(normalizedTarget);
+  if (foldedTarget === foldedBase) return "";
   const separator = process.platform === "win32" ? "\\" : "/";
-  if (!normalizedTarget.startsWith(normalizedBase + separator)) return null;
+  if (!foldedTarget.startsWith(foldedBase + separator)) return null;
+  // Slice the unfolded path: remote paths are case sensitive.
   return normalizedTarget.slice(normalizedBase.length + 1);
 }
 
