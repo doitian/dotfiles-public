@@ -2,128 +2,321 @@
 
 set -e
 set -u
+set -o pipefail
 [ -n "${DEBUG:-}" ] && set -x || true
 
+PLIST="/System/Volumes/Data/.Spotlight-V100/VolumeConfiguration.plist"
+BUDDY="/usr/libexec/PlistBuddy"
+MD_STATE="$HOME/.mdexcluded"
+TM_STATE="$HOME/.tmexcluded"
+CODE_ROOTS=("$HOME/codebase")
+
+DRY_RUN=
+MODE=all
+MD_CHANGED=
+
+TMPD=$(mktemp -d "${TMPDIR:-/tmp}/tmmdexclude.XXXXXX")
+trap 'rm -rf "$TMPD"' EXIT
+
+usage() {
+  cat <<'EOF'
+usage: tmmdexclude [-n|--dry-run] [md|tm|all]
+
+  md|tm|all   limit action to Spotlight (md) or Time Machine (tm), default: all
+  -n          read-only report; run under sudo to also diff against the live
+              Spotlight exclusion list
+
+verify what mds has loaded with: sudo mdutil -P /
+EOF
+}
+
+wanted() { [ "$MODE" = all ] || [ "$MODE" = "$1" ]; }
+
+# membership test without associative arrays (bash 3.2 has none)
+in-list() { awk -v n="$2" '$0 == n { f = 1 } END { exit !f }' "$1"; }
+
 list-files() {
+  local mode="${1:-md}" root
+
+  echo "$HOME/.bun"
+  echo "$HOME/.cache"
   echo "$HOME/.cargo"
-  echo "$HOME/.ckb-cli"
-  echo "$HOME/.dirsenv"
+  echo "$HOME/.direnv"
   echo "$HOME/.local"
-  echo "$HOME/.npm"
   echo "$HOME/.node-gyp"
+  echo "$HOME/.npm"
+  echo "$HOME/.pnpm-store"
   echo "$HOME/.rustup"
   echo "$HOME/.vscode"
-  echo "$HOME/Applications/lina"
-  echo "$HOME/Applications/testnet"
+  echo "$HOME/Library/pnpm/store"
 
-  fd -c never -H -I -d 4 --prune -g node_modules "$HOME/codebase" | sed "s;/$;;"
-  fd -c never -H -I -d 3 --prune -g mise.toml "$HOME/codebase" | sed "s;/$;;"
-  fd -c never -H -I -d 4 --prune -g Cargo.lock "$HOME/codebase" | sed "s;Cargo.lock$;target;"
-  fd -c never -H -I -d 4 --prune -g Gemfile.lock "$HOME/codebase" | sed "s;Gemfile.lock$;vendor/bundle;"
+  for root in "${CODE_ROOTS[@]}"; do
+    [ -d "$root" ] || continue
+    fd -c never -H -I -d 4 -t d --prune -g node_modules "$root" | sed "s;/$;;"
+    fd -c never -H -I -d 4 -t d --prune \
+      -g '{.venv,venv,__pycache__,.next,dist,.turbo,.pytest_cache,.ruff_cache,.mypy_cache}' \
+      "$root" | sed "s;/$;;"
+    fd -c never -H -I -d 4 --prune -g Cargo.lock "$root" | sed "s;Cargo.lock$;target;"
+    fd -c never -H -I -d 4 --prune -g Gemfile.lock "$root" | sed "s;Gemfile.lock$;vendor/bundle;"
+  done
 
-  case "$1" in
+  case "$mode" in
   tm)
     echo "$HOME/Downloads"
-    echo "$HOME/Offline/Volatile"
+    echo "$HOME/Volatile"
     ;;
   md)
+    echo "$HOME/Library/Caches"
     echo "$HOME/Documents/Backups"
     echo "$HOME/Dropbox/Backups"
     ;;
   esac
 }
 
-md-exclude() {
-  local line
-  local NEED_CLEANUP=
-  local PLIST="/System/Volumes/Data/.Spotlight-V100/VolumeConfiguration.plist"
-  local BUDDY="/usr/libexec/PlistBuddy"
+# proposed candidates that exist on disk
+proposed() {
+  local p
+  list-files "$1" | while IFS= read -r p; do
+    if [ -n "$p" ] && [ -e "$p" ]; then printf '%s\n' "$p"; fi
+  done | sort -u
+}
 
-  # cleanup
-  touch "$HOME/.mdexcluded"
-  : >"$HOME/.mdexcluded.tmp"
-  while IFS= read -r line; do
-    if [ -e "$line" ]; then
-      echo "$line" >>"$HOME/.mdexcluded.tmp"
-    else
-      NEED_CLEANUP=true
-      echo "md> GONE $line"
-    fi
-  done <"$HOME/.mdexcluded"
-  if [ -n "$NEED_CLEANUP" ]; then
-    ${BUDDY} -c "Delete :Exclusions" ${PLIST}
-    ${BUDDY} -c "Add :Exclusions array" ${PLIST}
-    while IFS= read -r line; do
-      ${BUDDY} -c "Add :Exclusions: string ${line}" ${PLIST}
-    done <"$HOME/.mdexcluded.tmp"
+tracked() {
+  [ -f "$1" ] || return 0
+  sort -u "$1" | awk 'NF'
+}
+
+# strict: nonzero when the plist or the Exclusions key is not readable
+md-count() {
+  local n
+  [ -r "$PLIST" ] || return 1
+  n=$(plutil -extract Exclusions raw -o - "$PLIST" 2>/dev/null) || return 1
+  case "$n" in '' | *[!0-9]*) return 1 ;; esac
+  echo "$n"
+}
+
+# prints live entries; sets MD_LIVE_OK when the answer is authoritative
+md-live() {
+  local n i
+  MD_LIVE_OK=
+  if [ ! -r "$PLIST" ]; then
+    return 0
   fi
-  mv -f "$HOME/.mdexcluded.tmp" "$HOME/.mdexcluded"
+  if ! "$BUDDY" -c "Print :Exclusions" "$PLIST" >/dev/null 2>&1; then
+    MD_LIVE_OK=1 # readable, no Exclusions key yet: the live list is empty
+    return 0
+  fi
+  if ! n=$(md-count); then
+    return 0
+  fi
+  MD_LIVE_OK=1
+  i=0
+  while [ "$i" -lt "$n" ]; do
+    "$BUDDY" -c "Print :Exclusions:$i" "$PLIST" 2>/dev/null || true
+    i=$((i + 1))
+  done | awk 'NF' | sort -u
+  return 0
+}
 
-  list-files md | sort -u >"$HOME/.mdexcluded.tmp"
-  comm -13 "$HOME/.mdexcluded" "$HOME/.mdexcluded.tmp" >"$HOME/.mdexcluded.new"
-  cp -f "$HOME/.mdexcluded" "$HOME/.mdexcluded.tmp"
+count() { wc -l <"$1" | tr -d ' '; }
+
+md-report() {
+  local p="$TMPD/md.p" t="$TMPD/md.t" l="$TMPD/md.l" rest="$TMPD/md.rest"
+  local line stale=
+
+  proposed md >"$p"
+  tracked "$MD_STATE" >"$t"
+  md-live >"$l"
+
+  echo "md> proposed $(count "$p") | tracked $(count "$t") | live plist $(count "$l")"
+  if [ -z "$MD_LIVE_OK" ]; then
+    echo "md> live plist unreadable (needs sudo, plus Full Disk Access for the terminal):"
+    echo "md> verdicts below fall back to the tracked state"
+  fi
+  echo
+
   while IFS= read -r line; do
-    if [ -e "$line" ]; then
-      ${BUDDY} -c "Add :Exclusions: string ${line}" ${PLIST}
-      echo "$line" >>"$HOME/.mdexcluded.tmp"
-      echo "md> NEW  $line"
+    [ -n "$line" ] || continue
+    if [ -n "$MD_LIVE_OK" ]; then
+      if in-list "$l" "$line"; then
+        printf 'md> KEEP  %s\n' "$line"
+      else
+        printf 'md> NEW   %s\n' "$line"
+      fi
+    elif in-list "$t" "$line"; then
+      printf 'md> KEEP? %s\n' "$line"
+    else
+      printf 'md> NEW   %s\n' "$line"
     fi
-  done <"$HOME/.mdexcluded.new"
+  done <"$p"
 
-  rm -f "$HOME/.mdexcluded.new"
-  sort -u "$HOME/.mdexcluded.tmp" >"$HOME/.mdexcluded"
-  launchctl stop com.apple.metadata.mds
-  launchctl start com.apple.metadata.mds
+  comm -23 "$t" "$p" >"$rest"
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    if [ ! -e "$line" ]; then
+      printf 'md> DROP  %s\n' "$line"
+    elif [ -z "$MD_LIVE_OK" ]; then
+      printf 'md> KEEP? %s\n' "$line"
+    elif in-list "$l" "$line"; then
+      printf 'md> KEEP  %s\n' "$line"
+    else
+      printf 'md> STALE %s\n' "$line"
+      stale=1
+    fi
+  done <"$rest"
+
+  if [ -n "$stale" ]; then
+    echo
+    echo "md> STALE = tracked, absent from the plist, no longer proposed: left absent and dropped from state"
+  fi
+
+  if [ -n "$MD_LIVE_OK" ] && [ -n "$(comm -13 "$t" "$l")" ]; then
+    echo
+    echo "md> untracked live entries (left alone):"
+    comm -13 "$t" "$l" | sed 's/^/md>   /'
+  fi
+}
+
+tm-report() {
+  local p="$TMPD/tm.p" t="$TMPD/tm.t"
+  local line status
+
+  proposed tm >"$p"
+  tracked "$TM_STATE" >"$t"
+
+  echo "tm> proposed $(count "$p") | tracked $(count "$t")"
+  echo
+  sort -u "$p" "$t" >"$TMPD/tm.all"
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    status=$(tmutil isexcluded "$line" 2>/dev/null | awk '{ print $1; exit }' || true)
+    [ -n "$status" ] || status="[?]"
+    if [ ! -e "$line" ]; then
+      printf 'tm> DROP  %-11s %s\n' "$status" "$line"
+    elif in-list "$t" "$line"; then
+      printf 'tm> KEEP  %-11s %s\n' "$status" "$line"
+    else
+      printf 'tm> NEW   %-11s %s\n' "$status" "$line"
+    fi
+  done <"$TMPD/tm.all"
+}
+
+md-remove-entry() {
+  local n i val
+
+  n=$(md-count) || return 0
+  while [ "${n:-0}" -gt 0 ]; do
+    i=$((n - 1))
+    val=$({ "$BUDDY" -c "Print :Exclusions:$i" "$PLIST" 2>/dev/null || true; })
+    if [ "$val" = "$1" ]; then
+      "$BUDDY" -c "Delete :Exclusions:$i" "$PLIST"
+      return 0
+    fi
+    n=$i
+  done
+  return 0
+}
+
+md-exclude() {
+  local p="$TMPD/md.p" t="$TMPD/md.t" l="$TMPD/md.l" l2="$TMPD/md.l2" state="$TMPD/md.state"
+  local line
+
+  proposed md >"$p"
+  tracked "$MD_STATE" >"$t"
+  md-live >"$l"
+  if [ -z "$MD_LIVE_OK" ]; then
+    echo "md> cannot read $PLIST (needs sudo and Full Disk Access); aborting" >&2
+    return 1
+  fi
+
+  if ! "$BUDDY" -c "Print :Exclusions" "$PLIST" >/dev/null 2>&1; then
+    "$BUDDY" -c "Add :Exclusions array" "$PLIST"
+  fi
+
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    [ -e "$line" ] && continue
+    md-remove-entry "$line"
+    echo "md> GONE $line"
+    MD_CHANGED=1
+  done <"$t"
+
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    if in-list "$l" "$line"; then continue; fi
+    "$BUDDY" -c "Add :Exclusions: string $line" "$PLIST"
+    echo "md> NEW  $line"
+    MD_CHANGED=1
+  done <"$p"
+
+  # re-read so entries dropped for a vanished path leave the tracked state, and
+  # anything no longer produced by list-files is forgotten instead of kept
+  md-live >"$l2"
+  { comm -12 "$t" "$l2"; cat "$p"; } | sort -u >"$state"
+  mv -f "$state" "$MD_STATE"
+
+  if [ -n "$MD_CHANGED" ]; then
+    launchctl kickstart -k system/com.apple.metadata.mds 2>/dev/null || true
+  fi
 }
 
 tm-exclude() {
+  local p="$TMPD/tm.p" t="$TMPD/tm.t" new="$TMPD/tm.new" state="$TMPD/tm.state"
   local line
 
-  # cleanup
-  touch "$HOME/.tmexcluded"
-  : >"$HOME/.tmexcluded.tmp"
+  proposed tm >"$p"
+  tracked "$TM_STATE" >"$t"
+  comm -13 "$t" "$p" >"$new"
+
   while IFS= read -r line; do
+    [ -n "$line" ] || continue
     if [ -e "$line" ]; then
       tmutil addexclusion -p "$line"
-      echo "$line" >>"$HOME/.tmexcluded.tmp"
     else
-      tmutil removeexclusion -p "$line"
+      tmutil removeexclusion -p "$line" 2>/dev/null || true
       echo "tm> GONE $line"
     fi
-  done <"$HOME/.tmexcluded"
-  mv -f "$HOME/.tmexcluded.tmp" "$HOME/.tmexcluded"
+  done <"$t"
 
-  list-files tm | sort -u >"$HOME/.tmexcluded.tmp"
-  comm -13 "$HOME/.tmexcluded" "$HOME/.tmexcluded.tmp" >"$HOME/.tmexcluded.new"
-  cp -f "$HOME/.tmexcluded" "$HOME/.tmexcluded.tmp"
   while IFS= read -r line; do
-    if [ -e "$line" ]; then
-      tmutil addexclusion -p "$line"
-      echo "$line" >>"$HOME/.tmexcluded.tmp"
-      echo "tm> NEW  $line"
-    fi
-  done <"$HOME/.tmexcluded.new"
+    [ -n "$line" ] || continue
+    tmutil addexclusion -p "$line"
+    echo "tm> NEW  $line"
+  done <"$new"
 
-  rm -f "$HOME/.tmexcluded.new"
-  sort -u "$HOME/.tmexcluded.tmp" >"$HOME/.tmexcluded"
+  {
+    while IFS= read -r line; do
+      [ -n "$line" ] && [ -e "$line" ] && printf '%s\n' "$line"
+    done <"$t"
+    cat "$p"
+  } | sort -u >"$state"
+  mv -f "$state" "$TM_STATE"
 }
 
-dry-run() {
-  echo "Time Machine ==>"
-  list-files tm
-  echo "Spotlight ==>"
-  list-files md
-}
+while [ $# -gt 0 ]; do
+  case "$1" in
+  -n | --dry-run) DRY_RUN=1 ;;
+  -h | --help) usage; exit 0 ;;
+  md | tm | all) MODE="$1" ;;
+  *)
+    echo "tmmdexclude: unknown argument '$1'" >&2
+    usage >&2
+    exit 2
+    ;;
+  esac
+  shift
+done
 
-if [ "${1:-}" = "-n" ]; then
-  dry-run
+if [ -n "$DRY_RUN" ]; then
+  if wanted tm; then tm-report; fi
+  if wanted md; then md-report; fi
   exit 0
 fi
 
-if [ "$UID" = 0 ]; then
-  tm-exclude
-  md-exclude
-else
-  echo "require sudo" >&2
+if [ "$(id -u)" != 0 ]; then
+  echo "tmmdexclude: require sudo (or use -n for a read-only report)" >&2
   exit 1
 fi
+
+if wanted tm; then tm-exclude; fi
+if wanted md; then md-exclude; fi
