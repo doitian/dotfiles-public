@@ -66,8 +66,11 @@ A line that starts with `<hc ` is a note a child terminal sends to its own
 parent rather than a command, so the interactive mode ignores it.
 
 Each send is one pasted line plus Enter: it does not wait for the command and
-cannot drive a full-screen program. Exit status is nonzero when a send failed
-or a line found no shells in the group.
+cannot drive a full-screen program. A line goes to the group's shells in
+parallel, at most as many at once as there are CPU cores (4 when the count is
+unknown; the `HCS_SEND_SLOTS` environment variable sets the number instead).
+Exit status is nonzero when a send failed or a line found no shells in the
+group.
 
 ## Reading results
 

@@ -17,10 +17,12 @@
  * here.
  * `close` closes those panes and then ends the shells.
  * `ls` prints the group's live shells.
- * `send` types a command into every shell and presses Enter; without a
- * command it sends each line read from stdin as it arrives, looking up the
- * group's live shells again before every line, and ignoring lines that start
- * with `<hc `, which are notes from a child terminal back to its own parent.
+ * `send` types a command into every shell and presses Enter, sending to
+ * several shells at once but never more than there are CPU cores (4 if the
+ * count is unknown); without a command it sends each line read from stdin as
+ * it arrives, looking up the group's live shells again before every line, and
+ * ignoring lines that start with `<hc `, which are notes from a child
+ * terminal back to its own parent.
  * `--no-notes` sends the text without the note wrapper herdr-core puts around
  * messages to agents.
  *
@@ -34,6 +36,7 @@
  * machine.
  */
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { availableParallelism } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { $ } from "bun";
 import { home, stateDir } from "./lib/env.js";
@@ -45,6 +48,7 @@ const LABEL_PWD = "hcs.pwd";
 const PANE_PREFIX = "[hcs] ";
 const NOTE_PREFIX = "<hc ";
 const LOCAL = "local";
+const FALLBACK_SENDS = 4;
 
 const usage = `Usage: hcs new  [--on local,d7l] [--on !wsl] [--no-notify] [--open]
             [--group NAME] [--pwd PATH|MACHINE=PATH]
@@ -60,10 +64,12 @@ const usage = `Usage: hcs new  [--on local,d7l] [--on !wsl] [--no-notify] [--ope
          this terminal.
   close  Close those panes, then end the shells.
   ls     List the group's live shells.
-  send   Type the command into every shell and press Enter. Without a command,
-         send each line read from stdin as it arrives, looking up the group's
-         live shells again before every line. Lines that start with "<hc ",
-         notes a child terminal sends to its own parent, are ignored.
+  send   Type the command into every shell and press Enter, in parallel but
+         with no more at once than there are CPU cores (4 when the count is
+         unknown). Without a command, send each line read from stdin as it
+         arrives, looking up the group's live shells again before every line.
+         Lines that start with "<hc ", notes a child terminal sends to its
+         own parent, are ignored.
 
 Options:
   --on HOSTS      Machines to start shells on, comma separated and repeatable;
@@ -82,6 +88,10 @@ Options:
   --group NAME    Group of shells (default: $HC_TERMINAL_ID, else "default").
   --skill         Print the skill for agents, on what to run and when, and exit.
   -h, --help      Show this help.
+
+Environment:
+  HCS_SEND_SLOTS  How many shells a line is sent to at once. Default: the
+                  number of CPU cores, else 4. Unusable values are ignored.
 
 A pane can attach only shells on the machine its tab belongs to, so when the
 current pane is on a remote machine, open skips shells on other machines.`;
@@ -1043,14 +1053,41 @@ async function cmdSend(options) {
   if (problems.length > 0) throw new UserError(problems.join("; "));
 }
 
+function sendSlots() {
+  const chosen = Number(process.env.HCS_SEND_SLOTS);
+  if (Number.isInteger(chosen) && chosen > 0) return chosen;
+  try {
+    const cores = availableParallelism();
+    if (Number.isInteger(cores) && cores > 0) return cores;
+  } catch { }
+  return FALLBACK_SENDS;
+}
+
 async function sendText(children, text, failures) {
-  for (const child of children) {
-    try {
-      await hc(["send", child.address, "--", text]);
-      console.log(`sent to ${child.address}`);
-    } catch (err) {
-      failures.push(child.address);
-      console.error(`hcs: ${child.address}: ${err.message}`);
+  const results = [];
+  let next = 0;
+  const sendNext = async () => {
+    while (next < children.length) {
+      const index = next;
+      next += 1;
+      const { address } = children[index];
+      try {
+        await hc(["send", address, "--", text]);
+        results[index] = { address };
+      } catch (err) {
+        results[index] = { address, error: String(err?.message ?? err) };
+      }
+    }
+  };
+  const slots = Math.min(sendSlots(), children.length);
+  await Promise.all(Array.from({ length: slots }, sendNext));
+  // Report in group order so parallel sends do not shuffle the output.
+  for (const { address, error } of results) {
+    if (error === undefined) {
+      console.log(`sent to ${address}`);
+    } else {
+      failures.push(address);
+      console.error(`hcs: ${address}: ${error}`);
     }
   }
 }

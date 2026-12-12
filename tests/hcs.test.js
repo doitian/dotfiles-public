@@ -128,6 +128,17 @@ const hcFixture = [
   'if (args[0] === "send") {',
   '  const failing = (env.HCS_FAIL_SEND || "").split(",").filter(Boolean);',
   "  if (failing.includes(args[1])) fail(9, \"blocked\");",
+  '  const slow = (env.HCS_SEND_SLOW || "").split(",").filter(Boolean).includes(args[1]);',
+  '  const sleep = Number((slow ? env.HCS_SEND_SLOW_MS : env.HCS_SEND_SLEEP_MS) || 0);',
+  "  if (sleep > 0) {",
+  "    const mark = (phase) => {",
+  '      if (!env.HCS_SEND_TIMES) return;',
+  '      appendFileSync(env.HCS_SEND_TIMES, JSON.stringify({ target: args[1], text: args[3], phase, at: Date.now() }) + "\\n");',
+  "    };",
+  '    mark("start");',
+  "    Bun.sleepSync(sleep);",
+  '    mark("end");',
+  "  }",
   '  process.stdout.write("{}");',
   "  process.exit(0);",
   "}",
@@ -310,6 +321,51 @@ function runsOf(result) {
   return result.calls
     .filter((call) => call.bin === "hc" && call.args[0] === "run")
     .map((call) => call.args);
+}
+
+function sendsOf(result) {
+  return result.calls
+    .filter((call) => call.bin === "hc" && call.args[0] === "send")
+    .map((call) => call.args);
+}
+
+/**
+ * Sends grouped per sent text, in the order the lines went out. Repeated text
+ * lands in the same group. Shells within a line are sent to in parallel, so
+ * their order is not fixed.
+ */
+function sendsByLine(result) {
+  const lines = new Map();
+  for (const args of sendsOf(result)) {
+    const text = args[args.length - 1];
+    if (!lines.has(text)) lines.set(text, []);
+    lines.get(text).push(args);
+  }
+  for (const group of lines.values()) group.sort((a, b) => (a[1] < b[1] ? -1 : 1));
+  return [...lines.values()];
+}
+
+/** Sends the fixture recorded, with their start/end marks. */
+async function sendMarks(timesPath) {
+  return (await readFile(timesPath, "utf8"))
+    .trim()
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
+}
+
+/** Peak number of sends that overlapped in the fixture's start/end marks. */
+async function peakSendsOverlap(timesPath) {
+  const marks = (await sendMarks(timesPath))
+    .map((mark) => [mark.at, mark.phase === "start" ? 1 : -1])
+    .sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  let running = 0;
+  let peak = 0;
+  for (const [, delta] of marks) {
+    running += delta;
+    peak = Math.max(peak, running);
+  }
+  return peak;
 }
 
 function statePath() {
@@ -627,11 +683,76 @@ test("send types the joined arguments into every shell", async () => {
   });
 
   expect(result.code).toBe(0);
-  const sends = result.calls.filter((call) => call.args[0] === "send").map((call) => call.args);
-  expect(sends).toEqual([
-    ["send", "t1", "--", "echo hello world"],
-    ["send", "d7l/t2", "--", "echo hello world"],
+  expect(sendsByLine(result)).toEqual([
+    [
+      ["send", "d7l/t2", "--", "echo hello world"],
+      ["send", "t1", "--", "echo hello world"],
+    ],
   ]);
+});
+
+test("send reaches a line's shells in parallel", async () => {
+  const timesPath = join(root, `${crypto.randomUUID()}.times.jsonl`);
+  const result = await run(["send", "echo hi"], {
+    env: {
+      HCS_LS: lives("t1", "t2", "t3", "t4"),
+      HCS_SEND_SLOTS: "4",
+      HCS_SEND_SLEEP_MS: "400",
+      HCS_SEND_TIMES: timesPath,
+    },
+  });
+
+  expect(result.code).toBe(0);
+  expect(sendsOf(result)).toHaveLength(4);
+  expect(await peakSendsOverlap(timesPath)).toBeGreaterThan(1);
+});
+
+test("send caps how many shells a line goes to at once", async () => {
+  const timesPath = join(root, `${crypto.randomUUID()}.times.jsonl`);
+  const result = await run(["send", "echo hi"], {
+    env: {
+      HCS_LS: lives("t1", "t2", "t3", "t4"),
+      HCS_SEND_SLOTS: "2",
+      HCS_SEND_SLEEP_MS: "400",
+      HCS_SEND_TIMES: timesPath,
+    },
+  });
+
+  expect(result.code).toBe(0);
+  expect(sendsOf(result)).toHaveLength(4);
+  const peak = await peakSendsOverlap(timesPath);
+  expect(peak).toBeGreaterThan(1);
+  expect(peak).toBeLessThanOrEqual(2);
+});
+
+test("send ignores unusable HCS_SEND_SLOTS values and still sends every shell", async () => {
+  for (const value of ["0", "-1", "1.5", "abc", ""]) {
+    const result = await run(["send", "echo hi"], {
+      env: { HCS_LS: lives("t1", "d7l/t2"), HCS_SEND_SLOTS: value },
+    });
+    expect({ value, code: result.code, sends: sendsOf(result).length }).toEqual({
+      value,
+      code: 0,
+      sends: 2,
+    });
+  }
+});
+
+test("send reports each shell in group order even when sends finish out of order", async () => {
+  const result = await run(["send", "echo hi"], {
+    env: {
+      HCS_LS: lives("t1", "d7l/t2", "t3"),
+      HCS_SEND_SLOTS: "3",
+      HCS_SEND_SLOW: "t1",
+      HCS_SEND_SLOW_MS: "400",
+      HCS_FAIL_SEND: "d7l/t2",
+    },
+  });
+
+  expect(result.code).toBe(1);
+  expect(result.stdout.trim().split("\n")).toEqual(["sent to t1", "sent to t3"]);
+  expect(result.stderr).toContain("hcs: d7l/t2: hc send failed");
+  expect(result.stderr).toContain("1 send(s) failed");
 });
 
 test("send --no-notes unsets HC_TERMINAL_ID so the text arrives raw", async () => {
@@ -639,15 +760,18 @@ test("send --no-notes unsets HC_TERMINAL_ID so the text arrives raw", async () =
 
   const tagged = await run(["send", "echo hi"], { env });
   expect(tagged.code).toBe(0);
+  expect(sendsOf(tagged)).toHaveLength(2);
   expect(
     tagged.calls.filter((call) => call.args[0] === "send").map((call) => call.terminal_id),
   ).toEqual(["t4w", "t4w"]);
 
   const raw = await run(["send", "--no-notes", "echo hi"], { env });
   expect(raw.code).toBe(0);
-  expect(raw.calls.filter((call) => call.args[0] === "send").map((call) => call.args)).toEqual([
-    ["send", "t1", "--", "echo hi"],
-    ["send", "d7l/t2", "--", "echo hi"],
+  expect(sendsByLine(raw)).toEqual([
+    [
+      ["send", "d7l/t2", "--", "echo hi"],
+      ["send", "t1", "--", "echo hi"],
+    ],
   ]);
   expect(
     raw.calls.filter((call) => call.args[0] === "send").map((call) => call.terminal_id),
@@ -666,9 +790,9 @@ test("--no-notify and --no-notes are refused with the wrong command", async () =
   expect(notSend.calls).toHaveLength(0);
 });
 
-test("send reads the command from stdin and reports partial failure", async () => {
+test("send reads the command from stdin and keeps going after a failed send", async () => {
   const result = await run(["send"], {
-    stdin: "echo from stdin\n",
+    stdin: "echo one\necho two\n",
     env: {
       HCS_LS: lives("t1", "d7l/t2"),
       HCS_FAIL_SEND: "d7l/t2",
@@ -676,10 +800,13 @@ test("send reads the command from stdin and reports partial failure", async () =
   });
 
   expect(result.code).toBe(1);
-  const sends = result.calls.filter((call) => call.args[0] === "send").map((call) => call.args);
-  expect(sends).toHaveLength(2);
-  expect(sends[0][3]).toBe("echo from stdin");
-  expect(result.stderr).toContain("d7l/t2");
+  const sends = sendsOf(result);
+  expect(sends.map((args) => args[3])).toEqual(["echo one", "echo one", "echo two", "echo two"]);
+  expect(sends.filter((args) => args[1] === "t1").map((args) => args[3])).toEqual([
+    "echo one",
+    "echo two",
+  ]);
+  expect(result.stderr).toContain("2 send(s) failed");
 });
 
 test("send without a command sends each stdin line as it arrives", async () => {
@@ -689,13 +816,43 @@ test("send without a command sends each stdin line as it arrives", async () => {
   });
 
   expect(result.code).toBe(0);
-  const sends = result.calls.filter((call) => call.args[0] === "send").map((call) => call.args);
-  expect(sends).toEqual([
-    ["send", "t1", "--", "echo one"],
-    ["send", "d7l/t2", "--", "echo one"],
-    ["send", "t1", "--", "echo two"],
-    ["send", "d7l/t2", "--", "echo two"],
+  expect(sendsByLine(result)).toEqual([
+    [
+      ["send", "d7l/t2", "--", "echo one"],
+      ["send", "t1", "--", "echo one"],
+    ],
+    [
+      ["send", "d7l/t2", "--", "echo two"],
+      ["send", "t1", "--", "echo two"],
+    ],
   ]);
+  // A line must finish on every shell before the next line starts.
+  expect(sendsOf(result).map((args) => args[3])).toEqual([
+    "echo one",
+    "echo one",
+    "echo two",
+    "echo two",
+  ]);
+});
+
+test("send finishes a line on every shell before starting the next", async () => {
+  const timesPath = join(root, `${crypto.randomUUID()}.times.jsonl`);
+  const result = await run(["send"], {
+    stdin: "echo one\necho two\n",
+    env: {
+      HCS_LS: lives("t1", "d7l/t2"),
+      HCS_SEND_SLEEP_MS: "300",
+      HCS_SEND_TIMES: timesPath,
+    },
+  });
+
+  expect(result.code).toBe(0);
+  const marks = await sendMarks(timesPath);
+  const earliestStart = (text) =>
+    Math.min(...marks.filter((m) => m.text === text && m.phase === "start").map((m) => m.at));
+  const latestEnd = (text) =>
+    Math.max(...marks.filter((m) => m.text === text && m.phase === "end").map((m) => m.at));
+  expect(earliestStart("echo two")).toBeGreaterThanOrEqual(latestEnd("echo one"));
 });
 
 test("send ignores stdin lines that start with <hc as notes to a parent", async () => {
@@ -705,10 +862,11 @@ test("send ignores stdin lines that start with <hc as notes to a parent", async 
   });
 
   expect(result.code).toBe(0);
-  const sends = result.calls.filter((call) => call.args[0] === "send").map((call) => call.args);
-  expect(sends).toEqual([
-    ["send", "t1", "--", "echo one"],
-    ["send", "d7l/t2", "--", "echo one"],
+  expect(sendsByLine(result)).toEqual([
+    [
+      ["send", "d7l/t2", "--", "echo one"],
+      ["send", "t1", "--", "echo one"],
+    ],
   ]);
 });
 
@@ -728,13 +886,23 @@ test("send looks up the group's shells again before each stdin line", async () =
   });
 
   expect(result.code).toBe(0);
-  const sends = result.calls.filter((call) => call.args[0] === "send").map((call) => call.args);
-  expect(sends).toEqual([
-    ["send", "t1", "--", "echo one"],
-    ["send", "d7l/t2", "--", "echo one"],
-    ["send", "t1", "--", "echo two"],
-    ["send", "t1", "--", "echo three"],
-    ["send", "d7l/t3", "--", "echo three"],
+  expect(sendsByLine(result)).toEqual([
+    [
+      ["send", "d7l/t2", "--", "echo one"],
+      ["send", "t1", "--", "echo one"],
+    ],
+    [["send", "t1", "--", "echo two"]],
+    [
+      ["send", "d7l/t3", "--", "echo three"],
+      ["send", "t1", "--", "echo three"],
+    ],
+  ]);
+  expect(sendsOf(result).map((args) => args[3])).toEqual([
+    "echo one",
+    "echo one",
+    "echo two",
+    "echo three",
+    "echo three",
   ]);
 });
 
@@ -777,8 +945,7 @@ test("send reports a line whose shell lookup failed", async () => {
     'line 1 skipped: hc ls failed: {"error":{"kind":"failed","message":"core is down"}}',
   );
   expect(result.stderr).toContain("1 line(s) could not look up the group");
-  const sends = result.calls.filter((call) => call.args[0] === "send").map((call) => call.args);
-  expect(sends).toEqual([["send", "t1", "--", "echo two"]]);
+  expect(sendsByLine(result)).toEqual([[["send", "t1", "--", "echo two"]]]);
 });
 
 test("ls lists the group's shells with machine and folder", async () => {
