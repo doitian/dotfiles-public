@@ -9,11 +9,14 @@ PLIST="/System/Volumes/Data/.Spotlight-V100/VolumeConfiguration.plist"
 BUDDY="/usr/libexec/PlistBuddy"
 MD_STATE="$HOME/.mdexcluded"
 TM_STATE="$HOME/.tmexcluded"
-CODE_ROOTS=("$HOME/codebase")
+# whole trees excluded from Spotlight; descendants are redundant
+MD_ROOTS=("$HOME/codebase" "$HOME/.dotfiles" "$HOME/.herdr/worktrees")
+TM_ROOTS=("$HOME/codebase")
 
 DRY_RUN=
 MODE=all
 MD_CHANGED=
+TM_FAILED=
 
 TMPD=$(mktemp -d "${TMPDIR:-/tmp}/tmmdexclude.XXXXXX")
 trap 'rm -rf "$TMPD"' EXIT
@@ -26,6 +29,8 @@ usage: tmmdexclude [-n|--dry-run] [md|tm|all]
   -n          read-only report; run under sudo to also diff against the live
               Spotlight exclusion list
 
+md excludes the usual cache dirs plus the whole of ~/codebase, ~/.dotfiles and
+~/.herdr/worktrees, and drops existing entries nested inside those trees.
 verify what mds has loaded with: sudo mdutil -P /
 EOF
 }
@@ -34,6 +39,15 @@ wanted() { [ "$MODE" = all ] || [ "$MODE" = "$1" ]; }
 
 # membership test without associative arrays (bash 3.2 has none)
 in-list() { awk -v n="$2" '$0 == n { f = 1 } END { exit !f }' "$1"; }
+
+# prints the whole-tree Spotlight exclusion a path is a strict descendant of
+covering-root() {
+  local root
+  for root in "${MD_ROOTS[@]}"; do
+    case "$1" in "$root"/*) printf '%s\n' "$root"; return 0 ;; esac
+  done
+  return 1
+}
 
 list-files() {
   local mode="${1:-md}" root
@@ -50,25 +64,25 @@ list-files() {
   echo "$HOME/.vscode"
   echo "$HOME/Library/pnpm/store"
 
-  for root in "${CODE_ROOTS[@]}"; do
-    [ -d "$root" ] || continue
-    fd -c never -H -I -d 4 -t d --prune -g node_modules "$root" | sed "s;/$;;"
-    fd -c never -H -I -d 4 -t d --prune \
-      -g '{.venv,venv,__pycache__,.next,dist,.turbo,.pytest_cache,.ruff_cache,.mypy_cache}' \
-      "$root" | sed "s;/$;;"
-    fd -c never -H -I -d 4 --prune -g Cargo.lock "$root" | sed "s;Cargo.lock$;target;"
-    fd -c never -H -I -d 4 --prune -g Gemfile.lock "$root" | sed "s;Gemfile.lock$;vendor/bundle;"
-  done
-
   case "$mode" in
-  tm)
-    echo "$HOME/Downloads"
-    echo "$HOME/Volatile"
-    ;;
   md)
+    for root in "${MD_ROOTS[@]}"; do echo "$root"; done
     echo "$HOME/Library/Caches"
     echo "$HOME/Documents/Backups"
     echo "$HOME/Dropbox/Backups"
+    ;;
+  tm)
+    for root in "${TM_ROOTS[@]}"; do
+      [ -d "$root" ] || continue
+      fd -c never -H -I -d 4 -t d --prune -g node_modules "$root" | sed "s;/$;;"
+      fd -c never -H -I -d 4 -t d --prune \
+        -g '{.venv,venv,__pycache__,.next,dist,.turbo,.pytest_cache,.ruff_cache,.mypy_cache}' \
+        "$root" | sed "s;/$;;"
+      fd -c never -H -I -d 4 --prune -g Cargo.lock "$root" | sed "s;Cargo.lock$;target;"
+      fd -c never -H -I -d 4 --prune -g Gemfile.lock "$root" | sed "s;Gemfile.lock$;vendor/bundle;"
+    done
+    echo "$HOME/Downloads"
+    echo "$HOME/Volatile"
     ;;
   esac
 }
@@ -84,6 +98,23 @@ proposed() {
 tracked() {
   [ -f "$1" ] || return 0
   sort -u "$1" | awk 'NF'
+}
+
+tm-excluded() {
+  local s
+  s=$(tmutil isexcluded "$1" 2>/dev/null) || s=
+  case "$s" in *"[Excluded]"*) return 0 ;; esac
+  return 1
+}
+
+# tmutil addexclusion and removeexclusion need Full Disk Access for the calling
+# terminal; report the refusal instead of dying under set -e
+tm-try() {
+  local out
+  if out=$(tmutil "$@" 2>&1); then return 0; fi
+  printf 'tm> FAIL %s: %s\n' "$*" "${out:-tmutil exited nonzero}" >&2
+  TM_FAILED=1
+  return 1
 }
 
 # strict: nonzero when the plist or the Exclusions key is not readable
@@ -122,7 +153,7 @@ count() { wc -l <"$1" | tr -d ' '; }
 
 md-report() {
   local p="$TMPD/md.p" t="$TMPD/md.t" l="$TMPD/md.l" rest="$TMPD/md.rest"
-  local line stale=
+  local line stale= nested= root
 
   proposed md >"$p"
   tracked "$MD_STATE" >"$t"
@@ -153,6 +184,12 @@ md-report() {
   comm -23 "$t" "$p" >"$rest"
   while IFS= read -r line; do
     [ -n "$line" ] || continue
+    root=$(covering-root "$line") || root=
+    if [ -n "$root" ] && in-list "$p" "$root"; then
+      printf 'md> NEST  %s\n' "$line"
+      nested=1
+      continue
+    fi
     if [ ! -e "$line" ]; then
       printf 'md> DROP  %s\n' "$line"
     elif [ -z "$MD_LIVE_OK" ]; then
@@ -170,10 +207,25 @@ md-report() {
     echo "md> STALE = tracked, absent from the plist, no longer proposed: left absent and dropped from state"
   fi
 
-  if [ -n "$MD_LIVE_OK" ] && [ -n "$(comm -13 "$t" "$l")" ]; then
+  if [ -n "$MD_LIVE_OK" ]; then
+    comm -13 "$t" "$l" >"$TMPD/md.extra"
+    if [ -s "$TMPD/md.extra" ]; then
+      echo
+      while IFS= read -r line; do
+        root=$(covering-root "$line") || root=
+        if [ -n "$root" ] && in-list "$p" "$root"; then
+          printf 'md> NEST  %s\n' "$line"
+          nested=1
+        else
+          printf 'md> extra %s (left alone)\n' "$line"
+        fi
+      done <"$TMPD/md.extra"
+    fi
+  fi
+
+  if [ -n "$nested" ]; then
     echo
-    echo "md> untracked live entries (left alone):"
-    comm -13 "$t" "$l" | sed 's/^/md>   /'
+    echo "md> NEST  = inside a whole-tree exclusion: removed from the plist, dropped from state"
   fi
 }
 
@@ -219,7 +271,7 @@ md-remove-entry() {
 
 md-exclude() {
   local p="$TMPD/md.p" t="$TMPD/md.t" l="$TMPD/md.l" l2="$TMPD/md.l2" state="$TMPD/md.state"
-  local line
+  local line root
 
   proposed md >"$p"
   tracked "$MD_STATE" >"$t"
@@ -249,6 +301,18 @@ md-exclude() {
     MD_CHANGED=1
   done <"$p"
 
+  # a whole-tree exclusion supersedes every entry nested inside it; only prune
+  # below a root that the plist now carries
+  md-live >"$l"
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    root=$(covering-root "$line") || continue
+    in-list "$l" "$root" || continue
+    md-remove-entry "$line"
+    echo "md> NEST  $line"
+    MD_CHANGED=1
+  done < <(sort -u "$l" "$t")
+
   # re-read so entries dropped for a vanished path leave the tracked state, and
   # anything no longer produced by list-files is forgotten instead of kept
   md-live >"$l2"
@@ -261,34 +325,44 @@ md-exclude() {
 }
 
 tm-exclude() {
-  local p="$TMPD/tm.p" t="$TMPD/tm.t" new="$TMPD/tm.new" state="$TMPD/tm.state"
+  local p="$TMPD/tm.p" t="$TMPD/tm.t" all="$TMPD/tm.all" state="$TMPD/tm.state" keep="$TMPD/tm.keep"
   local line
+
+  if ! tmutil isexcluded / >/dev/null 2>&1; then
+    echo "tm> tmutil is not answering; leaving $TM_STATE untouched" >&2
+    TM_FAILED=1
+    return 0
+  fi
 
   proposed tm >"$p"
   tracked "$TM_STATE" >"$t"
-  comm -13 "$t" "$p" >"$new"
+  : >"$keep"
 
   while IFS= read -r line; do
     [ -n "$line" ] || continue
-    if [ -e "$line" ]; then
-      tmutil addexclusion -p "$line"
-    else
-      tmutil removeexclusion -p "$line" 2>/dev/null || true
+    [ -e "$line" ] && continue
+    if tm-try removeexclusion -p "$line"; then
       echo "tm> GONE $line"
+    else
+      printf '%s\n' "$line" >>"$keep" # retried next run
     fi
   done <"$t"
 
+  # every proposed or previously tracked path, so drift heals in one run
+  sort -u "$p" "$t" >"$all"
   while IFS= read -r line; do
     [ -n "$line" ] || continue
-    tmutil addexclusion -p "$line"
-    echo "tm> NEW  $line"
-  done <"$new"
+    [ -e "$line" ] || continue
+    tm-excluded "$line" && continue
+    if tm-try addexclusion -p "$line"; then echo "tm> NEW  $line"; fi
+  done <"$all"
 
+  # track only what tmutil confirms as excluded, plus removals still to retry
   {
     while IFS= read -r line; do
-      [ -n "$line" ] && [ -e "$line" ] && printf '%s\n' "$line"
-    done <"$t"
-    cat "$p"
+      if [ -n "$line" ] && [ -e "$line" ] && tm-excluded "$line"; then printf '%s\n' "$line"; fi
+    done <"$all"
+    cat "$keep"
   } | sort -u >"$state"
   mv -f "$state" "$TM_STATE"
 }
@@ -318,5 +392,9 @@ if [ "$(id -u)" != 0 ]; then
   exit 1
 fi
 
-if wanted tm; then tm-exclude; fi
 if wanted md; then md-exclude; fi
+if wanted tm; then tm-exclude; fi
+if [ -n "$TM_FAILED" ]; then
+  echo "tmmdexclude: Time Machine exclusions incomplete (see tm> messages above)" >&2
+  exit 1
+fi
