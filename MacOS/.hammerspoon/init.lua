@@ -234,6 +234,29 @@ CtrlEscapeTap = hs.eventtap
     EVENT_TYPES.leftMouseDown,
     EVENT_TYPES.rightMouseDown,
     EVENT_TYPES.otherMouseDown,
-    EVENT_TYPES.scrollWheel,
   }, handle)
   :start()
+
+local scrollProps = hs.eventtap.event.properties
+local SCROLL_MARK = 424242 -- tags re-posted events so this tap lets them through
+
+-- Classic wheel mice send non-continuous scroll events; trackpads and the
+-- Magic Mouse do not. Rewriting the deltas in place leaves the direction
+-- unchanged, so the event is swallowed and re-posted negated.
+local function reverseWheelMouse(event)
+  if event:getProperty(scrollProps.eventSourceUserData) == SCROLL_MARK then
+    return false
+  end
+  if event:getProperty(scrollProps.scrollWheelEventIsContinuous) ~= 0 then
+    return false
+  end
+  local horizontal = event:getProperty(scrollProps.scrollWheelEventPointDeltaAxis2) or 0
+  local vertical = event:getProperty(scrollProps.scrollWheelEventPointDeltaAxis1) or 0
+  local reversed = hs.eventtap.event.newScrollEvent({ -horizontal, -vertical }, {}, "pixel")
+  reversed:setFlags(event:getFlags()) -- keep Cmd/Shift/Alt+wheel behaviour
+  reversed:setProperty(scrollProps.eventSourceUserData, SCROLL_MARK)
+  reversed:post()
+  return true
+end
+
+ScrollReverseTap = hs.eventtap.new({ EVENT_TYPES.scrollWheel }, reverseWheelMouse):start()
