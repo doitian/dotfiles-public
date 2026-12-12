@@ -3,12 +3,13 @@
  * Run one command in a shell on several herdr-core machines.
  *
  * Usage:
- *   hcs new  [--on local,d7l] [--pwd PATH|MACHINE=PATH] [--open] [--group NAME]
+ *   hcs new  [--on local,d7l] [--on !wsl] [--no-notify] [--open] [--group NAME]
+ *            [--pwd PATH|MACHINE=PATH]
  *   hcs open  [--group NAME]
  *   hcs close [--group NAME]
  *   hcs ls    [--group NAME]
- *   hcs send  [--group NAME] [--] <command...>
- *   hcs send  [--group NAME] < commands
+ *   hcs send  [--group NAME] [--no-notes] [--] <command...>
+ *   hcs send  [--group NAME] [--no-notes] < commands
  *
  * `new` starts a default shell on this computer and every connected machine.
  * `open` shows each shell in a pane right of this terminal, stacked vertically
@@ -17,7 +18,10 @@
  * `ls` prints the group's live shells.
  * `send` types a command into every shell and presses Enter; without a
  * command it sends each line read from stdin as it arrives, looking up the
- * group's live shells again before every line.
+ * group's live shells again before every line. `--no-notes` sends the text
+ * without the note wrapper herdr-core puts around messages to agents.
+ *
+ * `--on` takes machine names and `!name` to leave a machine out.
  *
  * Shells carry the label hcs=<group>. The group is $HC_TERMINAL_ID
  * unless --group says otherwise, so commands from the same terminal act on the
@@ -30,18 +34,20 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { $ } from "bun";
 import { home, stateDir } from "./lib/env.js";
+import skill from "./lib/hcs-skill.md" with { type: "text" };
 import { readLines } from "./lib/io.js";
 
 const LABEL = "hcs";
 const LABEL_PWD = "hcs.pwd";
 const LOCAL = "local";
 
-const usage = `Usage: hcs new  [--on local,d7l] [--pwd PATH|MACHINE=PATH] [--open] [--group NAME]
+const usage = `Usage: hcs new  [--on local,d7l] [--on !wsl] [--no-notify] [--open]
+            [--group NAME] [--pwd PATH|MACHINE=PATH]
        hcs open  [--group NAME]
        hcs close [--group NAME]
        hcs ls    [--group NAME]
-       hcs send  [--group NAME] [--] <command...>
-       hcs send  [--group NAME] < commands
+       hcs send  [--group NAME] [--no-notes] [--] <command...>
+       hcs send  [--group NAME] [--no-notes] < commands
 
   new    Start a default shell on this computer and every connected machine.
   open   Show each shell in a pane right of this terminal, stacked with equal
@@ -53,7 +59,8 @@ const usage = `Usage: hcs new  [--on local,d7l] [--pwd PATH|MACHINE=PATH] [--ope
          live shells again before every line.
 
 Options:
-  --on HOSTS      Machines to start shells on, comma separated and repeatable.
+  --on HOSTS      Machines to start shells on, comma separated and repeatable;
+                  write !NAME to leave one out (quote it in bash and zsh).
                   local is this computer. Default: local and every connected
                   machine from hc machine ls.
   --pwd SPEC      Folder for the shells, repeatable. PATH applies to every
@@ -61,7 +68,12 @@ Options:
                   computer's home is translated to each machine's home.
                   Default: the current folder.
   --open          With new: show the new shells in panes, like hcs open.
+  --no-notify     With new: leave out hc's notes about the new shells, so this
+                  terminal is not told when they exit or need a person.
+  --no-notes      With send: unset $HC_TERMINAL_ID for the send, so every shell
+                  gets the text without the <hc ...> note wrapper.
   --group NAME    Group of shells (default: $HC_TERMINAL_ID, else "default").
+  --skill         Print the skill for agents, on what to run and when, and exit.
   -h, --help      Show this help.
 
 A pane can attach only shells on the machine its tab belongs to, so when the
@@ -136,7 +148,16 @@ function splitOption(arg) {
 }
 
 function parseArgv(argv) {
-  const options = { on: [], pwd: [], group: null, help: false, open: false };
+  const options = {
+    on: [],
+    pwd: [],
+    group: null,
+    help: false,
+    open: false,
+    noNotify: false,
+    noNotes: false,
+    skill: false,
+  };
   let command = null;
   let text = [];
 
@@ -173,8 +194,19 @@ function parseArgv(argv) {
       i += 1;
       continue;
     }
+    if (name === "--no-notify" || name === "--no-notes") {
+      if (name === "--no-notify") options.noNotify = true;
+      else options.noNotes = true;
+      i += 1;
+      continue;
+    }
     if (name === "--help" || name === "-h") {
       options.help = true;
+      i += 1;
+      continue;
+    }
+    if (name === "--skill") {
+      options.skill = true;
       i += 1;
       continue;
     }
@@ -195,6 +227,13 @@ function parseArgv(argv) {
       break;
     }
     throw new UserError(`unexpected argument "${arg}"`);
+  }
+
+  if (options.noNotify && command !== "new") {
+    throw new UserError("--no-notify is only for new");
+  }
+  if (options.noNotes && command !== "send") {
+    throw new UserError("--no-notes is only for send");
   }
 
   return { ...options, command, text };
@@ -242,28 +281,32 @@ async function machineList() {
 async function selectHosts(selectors) {
   const machines = await machineList();
   const byName = new Map(machines.map((machine) => [machine.name, machine]));
-  const hosts = [];
-  const seen = new Set();
-  const add = (name) => {
-    if (seen.has(name)) return;
-    seen.add(name);
-    hosts.push(name);
-  };
+  const defaults = [
+    LOCAL,
+    ...machines.filter((machine) => machine.state === "connected").map((machine) => machine.name),
+  ];
 
-  if (selectors.length === 0) {
-    add(LOCAL);
-    for (const machine of machines) {
-      if (machine.state === "connected") add(machine.name);
-    }
-    return { hosts, machines };
-  }
-
+  const wanted = [];
+  const leftOut = new Set();
   for (const selector of selectors) {
     for (const name of selector.split(",").map((part) => part.trim()).filter(Boolean)) {
-      if (name === LOCAL) {
-        add(LOCAL);
+      if (!name.startsWith("!")) {
+        wanted.push(name);
         continue;
       }
+      const out = name.slice(1);
+      if (!out) throw new UserError(`"${name}" needs a machine name after "!"`);
+      if (out !== LOCAL && !byName.has(out)) {
+        throw new UserError(`unknown machine "${out}"; see hc machine ls`);
+      }
+      leftOut.add(out);
+    }
+  }
+
+  const hosts = [];
+  for (const name of wanted.length > 0 ? wanted : defaults) {
+    if (leftOut.has(name) || hosts.includes(name)) continue;
+    if (name !== LOCAL) {
       const machine = byName.get(name);
       if (!machine) throw new UserError(`unknown machine "${name}"; see hc machine ls`);
       if (machine.state !== "connected") {
@@ -271,8 +314,8 @@ async function selectHosts(selectors) {
           `machine "${name}" is ${machine.state}${machine.why ? `: ${machine.why}` : ""}`,
         );
       }
-      add(name);
     }
+    hosts.push(name);
   }
   if (hosts.length === 0) throw new UserError("no machines selected");
   return { hosts, machines };
@@ -696,7 +739,9 @@ async function cmdNew(options) {
 
   for (const host of hosts) {
     const cwd = pwds.get(host);
-    const args = ["run", "--bg", "--no-notify", "--label", `${LABEL}=${group}`];
+    const args = ["run", "--bg"];
+    if (options.noNotify) args.push("--no-notify");
+    args.push("--label", `${LABEL}=${group}`);
     if (host !== LOCAL) args.push("--on", host);
     if (cwd) args.push("--label", `${LABEL_PWD}=${cwd}`, "--cwd", cwd);
     try {
@@ -928,6 +973,10 @@ async function cmdSend(options) {
     throw new UserError(`no shells in group "${group}"; run \`hcs new\` first`);
   }
 
+  // herdr-core wraps a message to an agent in <hc ...> when the caller is one;
+  // without the caller's id, hc pastes the text as a person would.
+  if (options.noNotes) delete process.env.HC_TERMINAL_ID;
+
   const failures = [];
   let missing = 0;
   let unresolved = 0;
@@ -995,6 +1044,10 @@ async function cmdLs(options) {
 
 async function main(argv) {
   const options = parseArgv(argv);
+  if (options.skill) {
+    console.log(skill.replace(/\r\n/g, "\n"));
+    return 0;
+  }
   if (options.help || options.command === "help") {
     console.log(usage);
     return 0;

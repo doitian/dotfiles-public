@@ -18,7 +18,7 @@ const hcFixture = [
   "",
   "const args = process.argv.slice(2);",
   "const env = process.env;",
-  'appendFileSync(env.HCS_LOG, JSON.stringify({ bin: "hc", args }) + "\\n");',
+  'appendFileSync(env.HCS_LOG, JSON.stringify({ bin: "hc", args, terminal_id: env.HC_TERMINAL_ID ?? null }) + "\\n");',
   "",
   "function option(name) {",
   "  const index = args.indexOf(name);",
@@ -393,6 +393,15 @@ async function run(args, options = {}) {
   return { code, stdout, stderr, calls };
 }
 
+test("--skill prints the agent skill", async () => {
+  const result = await run(["--skill"]);
+
+  expect(result.code).toBe(0);
+  expect(result.stdout.startsWith("---\nname: hcs\n")).toBe(true);
+  expect(result.stdout).toContain("hcs send");
+  expect(result.calls).toHaveLength(0);
+});
+
 test("new starts a shell here and on connected machines, translating home folders", async () => {
   const project = join(fakeHome, "codebase", "test");
   await mkdir(project, { recursive: true });
@@ -409,7 +418,7 @@ test("new starts a shell here and on connected machines, translating home folder
   expect(result.code).toBe(0);
   const runs = runsOf(result);
   expect(runs).toHaveLength(2);
-  expect(runs[0]).toContain("--no-notify");
+  expect(runs[0]).not.toContain("--no-notify");
   expect(runs[0]).not.toContain("--on");
   expect(optionOf(runs[0], "--cwd")).toBe(project);
   expect(optionOf(runs[0], "--label")).toBe("hcs=t4w");
@@ -451,6 +460,69 @@ test("--on selects machines and --pwd sets folders per machine", async () => {
   expect(runs).toHaveLength(2);
   expect(optionOf(runs[0], "--cwd")).toBe("/srv/all");
   expect(optionOf(runs[1], "--cwd")).toBe("/opt/app");
+});
+
+test("new --no-notify tells hc to leave out its notes", async () => {
+  const result = await run(["new", "--no-notify"]);
+
+  expect(result.code).toBe(0);
+  expect(runsOf(result)[0]).toContain("--no-notify");
+});
+
+test("--on leaves out a machine named with !", async () => {
+  const result = await run(["new", "--on", "!local"], {
+    env: {
+      HCS_MACHINES: JSON.stringify({ machines: [machine("d7l"), machine("wsl", "unreachable")] }),
+      HCS_HOMES: JSON.stringify({ d7l: "/home/ian" }),
+    },
+  });
+
+  expect(result.code).toBe(0);
+  expect(runsOf(result).map((call) => optionOf(call, "--on") ?? "local")).toEqual(["d7l"]);
+});
+
+test("--on leaves out machines from an explicit list too", async () => {
+  const result = await run(["new", "--on", "local,d7l,!d7l"], {
+    env: {
+      HCS_MACHINES: JSON.stringify({ machines: [machine("d7l")] }),
+      HCS_HOMES: JSON.stringify({ d7l: "/home/ian" }),
+    },
+  });
+
+  expect(result.code).toBe(0);
+  expect(runsOf(result).map((call) => optionOf(call, "--on") ?? "local")).toEqual(["local"]);
+});
+
+test("--on can leave out a machine that is not connected", async () => {
+  const result = await run(["new", "--on", "local,!d9l"], {
+    env: {
+      HCS_MACHINES: JSON.stringify({ machines: [machine("d7l"), machine("d9l", "unreachable")] }),
+      HCS_HOMES: JSON.stringify({ d7l: "/home/ian" }),
+    },
+  });
+
+  expect(result.code).toBe(0);
+  expect(runsOf(result).map((call) => optionOf(call, "--on") ?? "local")).toEqual(["local"]);
+});
+
+test("--on refuses an unknown machine after !", async () => {
+  const result = await run(["new", "--on", "!typo"], {
+    env: { HCS_MACHINES: JSON.stringify({ machines: [machine("d7l")] }) },
+  });
+
+  expect(result.code).toBe(1);
+  expect(result.stderr).toContain('unknown machine "typo"');
+  expect(runsOf(result)).toHaveLength(0);
+});
+
+test("--on with every machine left out is an error", async () => {
+  const result = await run(["new", "--on", "!local"], {
+    env: { HCS_MACHINES: JSON.stringify({ machines: [] }) },
+  });
+
+  expect(result.code).toBe(1);
+  expect(result.stderr).toContain("no machines selected");
+  expect(runsOf(result)).toHaveLength(0);
 });
 
 test("a relative --pwd given for one machine starts at its home", async () => {
@@ -515,6 +587,38 @@ test("send types the joined arguments into every shell", async () => {
     ["send", "t1", "--", "echo hello world"],
     ["send", "d7l/t2", "--", "echo hello world"],
   ]);
+});
+
+test("send --no-notes unsets HC_TERMINAL_ID so the text arrives raw", async () => {
+  const env = { HCS_LS: lives("t1", "d7l/t2") };
+
+  const tagged = await run(["send", "echo hi"], { env });
+  expect(tagged.code).toBe(0);
+  expect(
+    tagged.calls.filter((call) => call.args[0] === "send").map((call) => call.terminal_id),
+  ).toEqual(["t4w", "t4w"]);
+
+  const raw = await run(["send", "--no-notes", "echo hi"], { env });
+  expect(raw.code).toBe(0);
+  expect(raw.calls.filter((call) => call.args[0] === "send").map((call) => call.args)).toEqual([
+    ["send", "t1", "--", "echo hi"],
+    ["send", "d7l/t2", "--", "echo hi"],
+  ]);
+  expect(
+    raw.calls.filter((call) => call.args[0] === "send").map((call) => call.terminal_id),
+  ).toEqual([null, null]);
+});
+
+test("--no-notify and --no-notes are refused with the wrong command", async () => {
+  const notNew = await run(["send", "--no-notify", "echo hi"], { env: { HCS_LS: lives("t1") } });
+  expect(notNew.code).toBe(1);
+  expect(notNew.stderr).toContain("--no-notify is only for new");
+  expect(notNew.calls).toHaveLength(0);
+
+  const notSend = await run(["new", "--no-notes"]);
+  expect(notSend.code).toBe(1);
+  expect(notSend.stderr).toContain("--no-notes is only for send");
+  expect(notSend.calls).toHaveLength(0);
 });
 
 test("send reads the command from stdin and reports partial failure", async () => {
