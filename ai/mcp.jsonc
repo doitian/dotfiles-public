@@ -2,11 +2,6 @@
   "$schema": "https://opencode.ai/config.json",
   "mcp": {
     "servers": {
-      "grafana": {
-        "type": "local",
-        "command": ["uvx", "mcp-grafana"],
-        "disabled": true,
-      },
       "portal": {
         "type": "remote",
         "url": "https://mcp.iany.me/mcp",
@@ -19,13 +14,13 @@
           "Authorization": "Bearer {env:TC002_TOKEN}",
         },
       },
-      "flomo": {
-        "type": "remote",
-        "url": "https://flomoapp.com/mcp",
-      },
       "raindrop": {
         "type": "remote",
         "url": "https://api.raindrop.io/rest/v2/ai/mcp",
+      },
+      "linear": {
+        "type": "remote",
+        "url": "https://mcp.linear.app/mcp",
       },
     },
   },
