@@ -255,6 +255,36 @@ test("patchAgents swaps an unusable Anthropic advisor for Radius", async () => {
   expect(await Bun.file(path).text()).toEqual(written);
 });
 
+test("patchAgents sets a recap model once pi-recap is installed", async () => {
+  const recapPath = join(home, ".pi/agent/extensions/pi-recap.json");
+  await mkdir(join(home, ".pi/agent/npm/node_modules/@tifan/pi-recap"), { recursive: true });
+
+  await patchAgents(whichOf(["pi"]));
+  expect(await Bun.file(recapPath).json()).toEqual({ model: "radius/deepseek-v4.1-flash" });
+});
+
+test("patchAgents leaves the recap config alone without pi-recap", async () => {
+  await patchAgents(whichOf(["pi"]));
+  expect(await exists(join(home, ".pi/agent/extensions/pi-recap.json"))).toBe(false);
+});
+
+test("patchAgents keeps a recap model that is already set", async () => {
+  const recapPath = join(home, ".pi/agent/extensions/pi-recap.json");
+  await mkdir(join(home, ".pi/agent/npm/node_modules/@tifan/pi-recap"), { recursive: true });
+  await mkdir(dirname(recapPath), { recursive: true });
+
+  await Bun.write(recapPath, JSON.stringify({ model: "openai-codex/gpt-5.6-luna" }));
+  await patchAgents(whichOf(["pi"]));
+  expect(await Bun.file(recapPath).json()).toEqual({ model: "openai-codex/gpt-5.6-luna" });
+
+  await Bun.write(recapPath, JSON.stringify({ color: "accent" }));
+  await patchAgents(whichOf(["pi"]));
+  expect(await Bun.file(recapPath).json()).toEqual({
+    color: "accent",
+    model: "radius/deepseek-v4.1-flash",
+  });
+});
+
 test("patchAgents keeps existing settings and is idempotent", async () => {
   const which = whichOf(["codex", "pi", "opencode"]);
   const paths = [

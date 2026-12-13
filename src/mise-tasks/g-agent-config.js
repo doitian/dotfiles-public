@@ -95,6 +95,23 @@ async function patchPiAdvisor() {
   console.log(`Updated ${path}`);
 }
 
+const PI_RECAP_PACKAGE = "@tifan/pi-recap";
+const PI_RECAP_MODEL = "radius/deepseek-v4.1-flash";
+
+/** Give pi-recap a default model once the package is installed; keep a model the user picked. */
+async function patchPiRecap() {
+  if (!(await exists(join(home(), ".pi/agent/npm/node_modules", PI_RECAP_PACKAGE)))) return;
+
+  const path = join(home(), ".pi/agent/extensions/pi-recap.json");
+  const config = await readConfig(path, () => ({}));
+  if (!isBlank(config.model)) return;
+
+  config.model = PI_RECAP_MODEL;
+  await mkdir(dirname(path), { recursive: true });
+  await Bun.write(path, `${JSON.stringify(config, null, 2)}\n`);
+  console.log(`Updated ${path}`);
+}
+
 /** Limits and pricing from models.dev's alibaba-cn catalog; compat follows Pi's per-family provider data. */
 const ALIBABA_CN_MODELS = [
   {
@@ -338,7 +355,7 @@ async function scrubUlanziHooks() {
 /** Config patchers grouped by the CLI that owns them. */
 const AGENT_PATCHES = [
   { command: "codex", patch: [patchCodex] },
-  { command: "pi", patch: [patchPi, patchPiAdvisor, patchPiModels] },
+  { command: "pi", patch: [patchPi, patchPiAdvisor, patchPiModels, patchPiRecap] },
   { command: "opencode", patch: [patchOpencode, patchOpencodeCli] },
 ];
 
