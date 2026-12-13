@@ -1,5 +1,7 @@
 #!/usr/bin/env bun
-import { join } from "node:path";
+import { existsSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { home } from "../lib/env";
 import { exists } from "../lib/fs";
 
@@ -8,8 +10,15 @@ const TEMPLATE = join(
   ".dotfiles/repos/public/ai/mcp.jsonc",
 );
 
-const AGENTS = ["opencode", "claude-desktop", "claude-code"];
+const AGENTS = ["opencode", "claude-desktop", "claude-code", "pi"];
 const ACTIONS = ["enable", "disable", "status"];
+const PI_SCHEMA = "https://pi.dev/schemas/mcp.schema.json";
+const OPENCODE_PROJECT_FILES = [
+  "opencode.jsonc",
+  "opencode.json",
+  ".opencode/opencode.jsonc",
+  ".opencode/opencode.json",
+];
 
 function claudeDesktopConfigPath() {
   const h = home();
@@ -52,6 +61,46 @@ function agentConfig(agent) {
       key: "mcpServers",
       style: "claude",
     };
+  }
+  if (agent === "pi") {
+    return {
+      path: join(home(), ".pi/agent/mcp.json"),
+      defaultConfig: { $schema: PI_SCHEMA },
+      key: "mcpServers",
+      style: "pi",
+    };
+  }
+  return null;
+}
+
+/** Walk up to the repo root so enabling from a subdirectory does not split the config. */
+function projectRoot(cwd) {
+  for (let dir = cwd; ; dir = dirname(dir)) {
+    if (existsSync(join(dir, ".git"))) return dir;
+    if (dirname(dir) === dir) return cwd;
+  }
+}
+
+/** Prefer an OpenCode config the project already uses so enabling does not split it in two. */
+function openCodeProjectConfig(cwd) {
+  const path = OPENCODE_PROJECT_FILES.map((name) => join(cwd, name)).find(existsSync)
+    ?? join(cwd, "opencode.json");
+  return {
+    path,
+    defaultConfig: { $schema: "https://opencode.ai/config.json" },
+    style: "opencode",
+  };
+}
+
+/** Claude Desktop has no project scope; it only reads its user-level config. */
+function projectAgentConfig(agent, cwd = process.cwd()) {
+  const root = projectRoot(cwd);
+  if (agent === "opencode") return openCodeProjectConfig(root);
+  if (agent === "claude-code") {
+    return { path: join(root, ".mcp.json"), defaultConfig: {}, key: "mcpServers", style: "claude" };
+  }
+  if (agent === "pi") {
+    return { path: join(root, ".pi/mcp.json"), defaultConfig: { $schema: PI_SCHEMA }, key: "mcpServers", style: "pi" };
   }
   return null;
 }
@@ -144,9 +193,37 @@ export function toClaudeEntry(mcpTemplate, agent) {
   return toClaudeCodeEntry(mcpTemplate);
 }
 
+// Pi accepts stdio and streamable HTTP, takes `enabled: false` for disables, and
+// rejects the legacy SSE transport. `type: "remote"` is OpenCode-only.
+export function toPiEntry(mcpTemplate) {
+  if (!isRemoteTemplate(mcpTemplate)) return toClaudeStdioEntry(mcpTemplate);
+
+  const entry = { ...mcpTemplate };
+  delete entry.enabled;
+  delete entry.disabled;
+  // Pi uses OAuth unless a header or `auth` is configured; it has no boolean oauth flag.
+  if (entry.oauth == null || typeof entry.oauth !== "object") delete entry.oauth;
+  if (entry.type === "remote") delete entry.type;
+  if (entry.type === "sse") {
+    throw new Error("pi does not support legacy sse mcp servers");
+  }
+  return toClaudeEnvSyntax(entry);
+}
+
+/** Pi server fields the template owns; other fields, such as `exposure`, belong to the user. */
+const PI_TEMPLATE_KEYS = ["enabled", "disabled", "type", "command", "args", "env", "url", "headers"];
+
+function mergePiEntry(existing, entry) {
+  if (existing == null) return entry;
+  // A template without an `oauth` object (OpenCode writes `oauth: false`) leaves a hand-added one alone.
+  const managed = new Set([...PI_TEMPLATE_KEYS, ...Object.keys(entry)]);
+  const kept = Object.entries(existing).filter(([key]) => !managed.has(key));
+  return { ...Object.fromEntries(kept), ...entry };
+}
+
 function usage(code = 1) {
   console.error(
-    `Usage: g-mcp <enable|disable|status> <agent> <name>\nAgents: ${AGENTS.join(", ")}`,
+    `Usage: g-mcp [-p|--project] <enable|disable|status> <agent> <name>\nAgents: ${AGENTS.join(", ")}`,
   );
   process.exit(code);
 }
@@ -155,9 +232,12 @@ function parseArgs(argv) {
   let action;
   let agent;
   let name;
+  let project = false;
   for (const arg of argv) {
     if (arg === "-h" || arg === "--help") {
       usage(0);
+    } else if (arg === "-p" || arg === "--project") {
+      project = true;
     } else if (arg.startsWith("-")) {
       console.error(`Unknown flag: ${arg}`);
       usage(1);
@@ -181,7 +261,7 @@ function parseArgs(argv) {
     console.error(`Unknown agent: ${agent}`);
     usage(1);
   }
-  return { action, agent, name };
+  return { action, agent, name, project };
 }
 
 async function readJson(path) {
@@ -190,6 +270,13 @@ async function readJson(path) {
 
 async function writeJson(path, data) {
   await Bun.write(path, `${JSON.stringify(data, null, 2)}\n`);
+}
+
+/** JSONC comments do not survive a rewrite; warn instead of dropping them silently. */
+async function warnAboutComments(path) {
+  if (!path.endsWith(".jsonc") || !(await exists(path))) return;
+  if (!/^\s*(\/\/|\/\*)/m.test(await Bun.file(path).text())) return;
+  console.error(`${path}: comments are not preserved when rewriting`);
 }
 
 function isServerEntry(value) {
@@ -248,6 +335,11 @@ function mcpStatus(cfg, servers, name) {
     if (servers[name].disabled === true) return "disabled";
     return "enabled";
   }
+  if (cfg.style === "pi") {
+    if (servers[name] == null) return "not configured";
+    if (servers[name].enabled === false) return "disabled";
+    return "enabled";
+  }
   return servers[name] != null ? "enabled" : "not configured";
 }
 
@@ -260,6 +352,21 @@ async function enable(cfg, servers, name, mcpTemplate, agent) {
     ) {
       console.log(`${agent}: ${name} mcp already enabled`);
       return;
+    }
+    servers[name] = entry;
+    return `${agent}: ${name} mcp enabled`;
+  }
+
+  if (cfg.style === "pi") {
+    const entry = mergePiEntry(servers[name], toPiEntry(mcpTemplate));
+    const existing = servers[name];
+    if (existing != null) {
+      const normalized = { ...existing };
+      delete normalized.enabled;
+      if (existing.enabled !== false && isDeepStrictEqual(normalized, entry)) {
+        console.log(`${agent}: ${name} mcp already enabled`);
+        return;
+      }
     }
     servers[name] = entry;
     return `${agent}: ${name} mcp enabled`;
@@ -291,6 +398,19 @@ async function disable(cfg, servers, name, agent) {
     return `${agent}: ${name} mcp disabled`;
   }
 
+  if (cfg.style === "pi") {
+    if (servers[name] == null) {
+      console.log(`${agent}: ${name} mcp not configured`);
+      return;
+    }
+    if (servers[name].enabled === false) {
+      console.log(`${agent}: ${name} mcp already disabled`);
+      return;
+    }
+    servers[name].enabled = false;
+    return `${agent}: ${name} mcp disabled`;
+  }
+
   if (servers[name] == null) {
     console.log(`${agent}: ${name} mcp not configured`);
     return;
@@ -300,8 +420,12 @@ async function disable(cfg, servers, name, agent) {
 }
 
 async function main() {
-  const { action, agent, name } = parseArgs(process.argv.slice(2));
-  const cfg = agentConfig(agent);
+  const { action, agent, name, project } = parseArgs(process.argv.slice(2));
+  const cfg = project ? projectAgentConfig(agent) : agentConfig(agent);
+  if (cfg == null) {
+    console.error(`${agent} has no project scope; use g-mcp without --project`);
+    process.exit(1);
+  }
 
   if (!(await exists(TEMPLATE))) {
     console.error(`Template not found: ${TEMPLATE}`);
@@ -325,13 +449,20 @@ async function main() {
     return;
   }
 
-  const message =
-    action === "enable"
-      ? await enable(cfg, servers, name, mcpTemplate, agent)
-      : await disable(cfg, servers, name, agent);
+  let message;
+  try {
+    message =
+      action === "enable"
+        ? await enable(cfg, servers, name, mcpTemplate, agent)
+        : await disable(cfg, servers, name, agent);
+  } catch (err) {
+    console.error(err.message ?? err);
+    process.exit(1);
+  }
 
   if (message == null) return;
 
+  await warnAboutComments(cfg.path);
   await writeJson(cfg.path, config);
   console.log(message);
 }

@@ -179,6 +179,11 @@ test("g:mcp forwards valid arguments", async () => {
     .toContain("g-mcp status claude-code test-server");
 });
 
+test("p:mcp forwards valid arguments with project scope", async () => {
+  expect(await run("run", "--dry-run", "p:mcp", "status", "claude-code", "test-server"))
+    .toContain("g-mcp --project status claude-code test-server");
+});
+
 test.each([
   ["invalid", "claude-code", "test-server"],
   ["status"],

@@ -255,10 +255,23 @@ usage = '''
 arg "<action>" help="Action to perform" {
   choices "enable" "disable" "status"
 }
-arg "<agent>" help="Code agent (opencode, claude-desktop, claude-code)"
+arg "<agent>" help="Code agent (opencode, claude-desktop, claude-code, pi)"
 arg "<name>" help="MCP server name"
 '''
 run = "g-mcp {{usage.action}} {{usage.agent}} {{usage.name}}"
+
+[tasks."p:mcp"]
+hide = true
+description = "Enable, disable, or check status of an MCP server in the current project's agent config"
+dir = "{{cwd}}"
+usage = '''
+arg "<action>" help="Action to perform" {
+  choices "enable" "disable" "status"
+}
+arg "<agent>" help="Code agent (opencode, claude-code, pi)"
+arg "<name>" help="MCP server name"
+'''
+run = "g-mcp --project {{usage.action}} {{usage.agent}} {{usage.name}}"
 
 [tasks."g:codex:sandbox"]
 hide = true
