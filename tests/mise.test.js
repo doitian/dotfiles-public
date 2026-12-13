@@ -104,7 +104,7 @@ test("long-running package tasks emit OSC progress", () => {
       expect(command, name).toMatch(/^osc-progress( \d+\/\d+)? /);
     }
   }
-  for (const name of ["g:add:bun:all", "g:claude:ce:enable", "g:claude:plannotator:enable", "p:claude:ce:enable", "p:claude:plannotator:enable"]) {
+  for (const name of ["g:add:bun:all", "g:add:pi:all", "g:claude:ce:enable", "g:claude:plannotator:enable", "p:claude:ce:enable", "p:claude:plannotator:enable"]) {
     const commands = [tasks[name].run].flat();
     commands.forEach((command, index) => {
       expect(command, name).toMatch(new RegExp(`^osc-progress ${index + 1}/${commands.length} `));

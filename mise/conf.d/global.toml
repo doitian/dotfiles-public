@@ -59,7 +59,11 @@ run = ["osc-progress gh extension install github/gh-stack"]
 hide = true
 description = "Install pi extensions"
 dir = "~"
-run = ["osc-progress pi install npm:pi-advisor-flow"]
+run = [
+  "osc-progress 1/3 pi install npm:pi-advisor-flow",
+  "osc-progress 2/3 pi install npm:@tifan/pi-recap",
+  "osc-progress 3/3 pi install npm:@monotykamary/pi-retry",
+]
 
 [tasks."g:add:sprite"]
 hide = true
