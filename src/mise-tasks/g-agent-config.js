@@ -95,6 +95,24 @@ async function patchPiAdvisor() {
   console.log(`Updated ${path}`);
 }
 
+const PI_ADVISOR_JEV_DEFAULTS = {
+  advisorJevClassifier: "radius/jev",
+  advisorJevFilterEnabled: true,
+  advisorJevTurnGateEveryTurns: 5,
+};
+
+/** Turn on Jev screening with the default classifier unless the plugin's Jev settings already exist. */
+async function patchPiAdvisorJev() {
+  const path = join(home(), ".pi/agent/advisor.json");
+  const config = await readConfig(path, () => ({}));
+  if (Object.keys(PI_ADVISOR_JEV_DEFAULTS).some((key) => key in config)) return;
+
+  Object.assign(config, PI_ADVISOR_JEV_DEFAULTS);
+  await mkdir(dirname(path), { recursive: true });
+  await Bun.write(path, `${JSON.stringify(config, null, 2)}\n`);
+  console.log(`Updated ${path}`);
+}
+
 const PI_RECAP_PACKAGE = "@tifan/pi-recap";
 const PI_RECAP_MODEL = "radius/deepseek-v4.1-flash";
 
@@ -355,7 +373,7 @@ async function scrubUlanziHooks() {
 /** Config patchers grouped by the CLI that owns them. */
 const AGENT_PATCHES = [
   { command: "codex", patch: [patchCodex] },
-  { command: "pi", patch: [patchPi, patchPiAdvisor, patchPiModels, patchPiRecap] },
+  { command: "pi", patch: [patchPi, patchPiAdvisor, patchPiAdvisorJev, patchPiModels, patchPiRecap] },
   { command: "opencode", patch: [patchOpencode, patchOpencodeCli] },
 ];
 
