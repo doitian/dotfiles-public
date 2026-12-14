@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { mkdtemp, mkdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -80,7 +80,7 @@ test("patchAgents creates missing configs of installed agents", async () => {
   expect(codex.sandbox_workspace_write.writable_roots).toEqual([mbxCacheRoot()]);
   expect(await Bun.file(join(home, ".pi/agent/settings.json")).json()).toEqual({
     defaultThinkingLevel: "high",
-    defaultProvider: "opencode-go",
+    defaultProvider: "radius",
     defaultModel: "deepseek-v4.1-flash",
   });
   expect(await Bun.file(join(home, ".pi/agent/advisor.json")).json()).toEqual({
@@ -138,7 +138,7 @@ test("patchAgents fills in pi's default provider and model only when both are un
   await patchAgents(whichOf(["pi"]));
   expect(await Bun.file(path).json()).toEqual({
     defaultThinkingLevel: "high",
-    defaultProvider: "opencode-go",
+    defaultProvider: "radius",
     defaultModel: "deepseek-v4.1-flash",
   });
 
@@ -342,7 +342,7 @@ test("patchAgents keeps existing settings and is idempotent", async () => {
   const settings = Bun.file(join(home, ".pi/agent/settings.json"));
   const kept = {
     defaultThinkingLevel: "high",
-    defaultProvider: "opencode-go",
+    defaultProvider: "radius",
     defaultModel: "deepseek-v4.1-flash",
     theme: "dark",
   };
@@ -352,4 +352,60 @@ test("patchAgents keeps existing settings and is idempotent", async () => {
   await patchAgents(which);
   expect(await Promise.all(paths.map((path) => Bun.file(path).text()))).toEqual(before);
   expect(await settings.json()).toMatchObject({ theme: "dark" });
+});
+
+test("patchAgents --force overwrites configured values with the defaults", async () => {
+  const piSettings = join(home, ".pi/agent/settings.json");
+  const advisorPath = join(home, ".pi/agent/advisor.json");
+  const recapPath = join(home, ".pi/agent/extensions/pi-recap.json");
+  const opencodePath = join(home, ".config/opencode/opencode.jsonc");
+  await mkdir(join(home, ".pi/agent/npm/node_modules/@tifan/pi-recap"), { recursive: true });
+  for (const path of [piSettings, advisorPath, recapPath, opencodePath]) {
+    await mkdir(dirname(path), { recursive: true });
+  }
+
+  await Bun.write(
+    piSettings,
+    JSON.stringify({ defaultThinkingLevel: "low", defaultProvider: "openai", defaultModel: "gpt-5" }),
+  );
+  await Bun.write(
+    advisorPath,
+    JSON.stringify({ advisor: "openai/gpt-5", advisorJevFilterEnabled: false }),
+  );
+  await Bun.write(recapPath, JSON.stringify({ model: "openai/gpt-5" }));
+  await Bun.write(opencodePath, JSON.stringify({ model: "openai/gpt-5" }));
+
+  const log = spyOn(console, "log").mockImplementation(() => {});
+  try {
+    await patchAgents(whichOf(["pi", "opencode"]), { force: true });
+    expect(log).toHaveBeenCalled();
+
+    expect(await Bun.file(piSettings).json()).toEqual({
+      defaultThinkingLevel: "high",
+      defaultProvider: "radius",
+      defaultModel: "deepseek-v4.1-flash",
+    });
+    expect(await Bun.file(advisorPath).json()).toEqual({
+      advisor: "radius/gpt-6.2-sol",
+      ...JEV_SETTINGS,
+    });
+    expect(await Bun.file(recapPath).json()).toEqual({ model: "radius/deepseek-v4.1-flash" });
+    expect(await Bun.file(opencodePath).json()).toEqual({
+      model: "opencode-go/deepseek-v4.1-flash",
+    });
+
+    const settled = await Promise.all(
+      [piSettings, advisorPath, recapPath, opencodePath].map((path) => Bun.file(path).text()),
+    );
+    log.mockClear();
+    await patchAgents(whichOf(["pi", "opencode"]), { force: true });
+    expect(log).not.toHaveBeenCalled();
+    expect(
+      await Promise.all(
+        [piSettings, advisorPath, recapPath, opencodePath].map((path) => Bun.file(path).text()),
+      ),
+    ).toEqual(settled);
+  } finally {
+    log.mockRestore();
+  }
 });

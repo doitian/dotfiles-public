@@ -33,17 +33,23 @@ async function patchCodex() {
   console.log(`Updated ${path}`);
 }
 
-/** Default provider/model pair; opencode stores it as the single `provider/model` string. */
-const DEFAULT_PROVIDER = "opencode-go";
-const DEFAULT_MODEL = "deepseek-v4.1-flash";
-const DEFAULT_AGENT_MODEL = `${DEFAULT_PROVIDER}/${DEFAULT_MODEL}`;
+/** Opencode's default provider/model pair; opencode stores it as the single `provider/model` string. */
+const OC_DEFAULT_PROVIDER = "opencode-go";
+const OC_DEFAULT_MODEL = "deepseek-v4.1-flash";
+const OC_DEFAULT_AGENT_MODEL = `${OC_DEFAULT_PROVIDER}/${OC_DEFAULT_MODEL}`;
+
+const PI_DEFAULT_PROVIDER = "radius";
+const PI_DEFAULT_MODEL = "deepseek-v4.1-flash";
 
 function isBlank(value) {
   return typeof value !== "string" || value.trim() === "";
 }
 
-/** Raise Pi's thinking level, and give it a default provider and model when neither is configured. */
-async function patchPi() {
+/**
+ * Raise Pi's thinking level, and give it a default provider and model when neither is configured.
+ * `force` replaces a configured pair with the default one.
+ */
+async function patchPi({ force = false } = {}) {
   const path = join(home(), ".pi/agent/settings.json");
   const settings = await readConfig(path, () => ({}));
 
@@ -52,10 +58,15 @@ async function patchPi() {
     settings.defaultThinkingLevel = "high";
     changed = true;
   }
-  if (isBlank(settings.defaultProvider) && isBlank(settings.defaultModel)) {
-    settings.defaultProvider = DEFAULT_PROVIDER;
-    settings.defaultModel = DEFAULT_MODEL;
-    changed = true;
+  if (force || (isBlank(settings.defaultProvider) && isBlank(settings.defaultModel))) {
+    if (
+      settings.defaultProvider !== PI_DEFAULT_PROVIDER ||
+      settings.defaultModel !== PI_DEFAULT_MODEL
+    ) {
+      changed = true;
+    }
+    settings.defaultProvider = PI_DEFAULT_PROVIDER;
+    settings.defaultModel = PI_DEFAULT_MODEL;
   }
   if (!changed) return;
 
@@ -77,9 +88,9 @@ async function hasAnthropicCredentials() {
 
 /**
  * Give Pi's advisor plugin a default model unless one is already configured, and replace the
- * Anthropic default when Pi has no Anthropic credential.
+ * Anthropic default when Pi has no Anthropic credential. `force` replaces either.
  */
-async function patchPiAdvisor() {
+async function patchPiAdvisor({ force = false } = {}) {
   const path = join(home(), ".pi/agent/advisor.json");
   const config = await readConfig(path, () => ({}));
   const anthropicAvailable = await hasAnthropicCredentials();
@@ -87,7 +98,7 @@ async function patchPiAdvisor() {
   const configured = isBlank(config.advisor) ? "" : config.advisor.trim();
   // Keep a model the user chose, but replace the Anthropic default when it cannot be used.
   const replaceable = configured === "" || (!anthropicAvailable && configured === PI_ADVISOR_MODEL);
-  if (!replaceable || config.advisor === preferred) return;
+  if ((!force && !replaceable) || config.advisor === preferred) return;
 
   config.advisor = preferred;
   await mkdir(dirname(path), { recursive: true });
@@ -101,11 +112,19 @@ const PI_ADVISOR_JEV_DEFAULTS = {
   advisorJevTurnGateEveryTurns: 5,
 };
 
-/** Turn on Jev screening with the default classifier unless the plugin's Jev settings already exist. */
-async function patchPiAdvisorJev() {
+/**
+ * Turn on Jev screening with the default classifier unless the plugin's Jev settings already exist.
+ * `force` replaces those settings with the defaults.
+ */
+async function patchPiAdvisorJev({ force = false } = {}) {
   const path = join(home(), ".pi/agent/advisor.json");
   const config = await readConfig(path, () => ({}));
-  if (Object.keys(PI_ADVISOR_JEV_DEFAULTS).some((key) => key in config)) return;
+  const jevKeys = Object.keys(PI_ADVISOR_JEV_DEFAULTS);
+  // Outside --force any Jev setting means the user chose their own; inside it, only stale values change.
+  const outOfDate = force
+    ? jevKeys.some((key) => config[key] !== PI_ADVISOR_JEV_DEFAULTS[key])
+    : !jevKeys.some((key) => key in config);
+  if (!outOfDate) return;
 
   Object.assign(config, PI_ADVISOR_JEV_DEFAULTS);
   await mkdir(dirname(path), { recursive: true });
@@ -116,13 +135,16 @@ async function patchPiAdvisorJev() {
 const PI_RECAP_PACKAGE = "@tifan/pi-recap";
 const PI_RECAP_MODEL = "radius/deepseek-v4.1-flash";
 
-/** Give pi-recap a default model once the package is installed; keep a model the user picked. */
-async function patchPiRecap() {
+/**
+ * Give pi-recap a default model once the package is installed; keep a model the user picked, or
+ * replace it under `force`.
+ */
+async function patchPiRecap({ force = false } = {}) {
   if (!(await exists(join(home(), ".pi/agent/npm/node_modules", PI_RECAP_PACKAGE)))) return;
 
   const path = join(home(), ".pi/agent/extensions/pi-recap.json");
   const config = await readConfig(path, () => ({}));
-  if (!isBlank(config.model)) return;
+  if (force ? config.model === PI_RECAP_MODEL : !isBlank(config.model)) return;
 
   config.model = PI_RECAP_MODEL;
   await mkdir(dirname(path), { recursive: true });
@@ -246,7 +268,7 @@ async function patchPiModels() {
  * Default opencode's model, and point its alibaba-cn provider at Aliyun's
  * OpenAI-compatible endpoint when the secret is one.
  */
-async function patchOpencode() {
+async function patchOpencode({ force = false } = {}) {
   const { baseURL } = await getOpenAICredentials();
   const path = join(home(), ".config/opencode/opencode.jsonc");
   const config = await readConfig(path, () => ({
@@ -259,9 +281,9 @@ async function patchOpencode() {
   // An object model (`{providerID, model}`) is a set model too; only fill in a missing or blank one.
   const hasModel =
     config.model != null && (typeof config.model !== "string" || config.model.trim() !== "");
-  if (!hasModel) {
-    config.model = DEFAULT_AGENT_MODEL;
-    changed = true;
+  if (force || !hasModel) {
+    if (config.model !== OC_DEFAULT_AGENT_MODEL) changed = true;
+    config.model = OC_DEFAULT_AGENT_MODEL;
   }
 
   if (isAliyunEndpoint(baseURL)) {
@@ -382,15 +404,18 @@ export function installedAgentPatches(which = (command) => Bun.which(command)) {
   return AGENT_PATCHES.filter(({ command }) => which(command));
 }
 
-/** Patches installed agents only, creating config files that do not exist yet. */
-export async function patchAgents(which = (command) => Bun.which(command)) {
+/**
+ * Patches installed agents only, creating config files that do not exist yet. `force` overwrites
+ * configured values with the defaults instead of keeping them.
+ */
+export async function patchAgents(which = (command) => Bun.which(command), { force = false } = {}) {
   for (const { patch } of installedAgentPatches(which)) {
-    for (const apply of patch) await apply();
+    for (const apply of patch) await apply({ force });
   }
 }
 
 async function main() {
-  await patchAgents();
+  await patchAgents(undefined, { force: process.argv.includes("--force") });
   await scrubUlanziHooks();
 }
 
