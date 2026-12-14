@@ -84,27 +84,6 @@ function tileModal:exited()
   tileTimeout:stop()
 end
 
-local EVENT_TYPES = hs.eventtap.event.types
-
-local function handle(event)
-  local eventType = event:getType()
-  if eventType == EVENT_TYPES.flagsChanged then
-    if event:getKeyCode() == LEFT_ALT_KEYCODE then
-      leftAltDown = event:getFlags().alt
-    end
-    return onFlagsChanged(event)
-  end
-  if eventType == EVENT_TYPES.keyDown and leftAltDown and event:getKeyCode() == M_KEYCODE then
-    local flags = event:getFlags()
-    if not (flags.cmd or flags.ctrl or flags.shift) then
-      tileModal:enter()
-      hs.alert.show("tile: h/l/j/k", 0.5)
-      return true
-    end
-  end
-  return markModifierUse()
-end
-
 -- Option+Shift+Control+p: fuzzy-search gopass entries and copy the password.
 
 local GOPASS = "/opt/homebrew/bin/gopass"
@@ -128,6 +107,107 @@ local function alertGopassError(err)
   hs.alert.show("gopass failed: " .. (err or ""):sub(1, 200), 3)
 end
 
+-- fzf-style scoring (after fzf's v1 algorithm): each query char earns points,
+-- more at word boundaries and in consecutive runs; gaps cost points.
+local SCORE_MATCH = 16
+local SCORE_GAP_START = -3
+local SCORE_GAP_EXTENSION = -1
+local BONUS_CONSECUTIVE = 4
+local BONUS_FIRST_CHAR_MULTIPLIER = 2
+local BOUNDARY_BONUS = { ["/"] = 9, ["-"] = 8, ["_"] = 8, ["."] = 8, [" "] = 8, ["@"] = 8, [":"] = 8 }
+
+local function fuzzyScore(text, term)
+  local n, m = #text, #term
+  local ti, last = 1, nil
+  for i = 1, n do
+    if text:byte(i) == term:byte(ti) then
+      if ti == m then
+        last = i
+        break
+      end
+      ti = ti + 1
+    end
+  end
+  if not last then
+    return nil
+  end
+
+  -- Walk back from the end of the first match to find the tightest window.
+  local first = last
+  ti = m
+  for i = last, 1, -1 do
+    if text:byte(i) == term:byte(ti) then
+      if ti == 1 then
+        first = i
+        break
+      end
+      ti = ti - 1
+    end
+  end
+
+  local score, chunkBonus, prevMatched, inGap = 0, 0, false, false
+  ti = 1
+  for i = first, last do
+    if ti <= m and text:byte(i) == term:byte(ti) then
+      local bonus = i == 1 and BOUNDARY_BONUS["/"] or BOUNDARY_BONUS[text:sub(i - 1, i - 1)] or 0
+      chunkBonus = prevMatched and math.max(chunkBonus, bonus, BONUS_CONSECUTIVE) or bonus
+      score = score + SCORE_MATCH + (ti == 1 and chunkBonus * BONUS_FIRST_CHAR_MULTIPLIER or chunkBonus)
+      ti, prevMatched, inGap = ti + 1, true, false
+    else
+      score = score + (inGap and SCORE_GAP_EXTENSION or SCORE_GAP_START)
+      prevMatched, inGap = false, true
+    end
+  end
+  return score
+end
+
+-- Space-separated terms must all match, as in fzf; lowercase queries ignore case.
+local function fuzzyFilter(choices, query)
+  local terms = {}
+  for term in query:gmatch("%S+") do
+    terms[#terms + 1] = term
+  end
+  if #terms == 0 then
+    return choices
+  end
+  local caseSensitive = query:find("%u") ~= nil
+
+  local matches = {}
+  for _, choice in ipairs(choices) do
+    local text = caseSensitive and choice.text or choice.lower
+    local total = 0
+    for _, term in ipairs(terms) do
+      local score = fuzzyScore(text, term)
+      if not score then
+        total = nil
+        break
+      end
+      total = total + score
+    end
+    if total then
+      matches[#matches + 1] = { choice = choice, score = total }
+    end
+  end
+
+  table.sort(matches, function(a, b)
+    if a.score ~= b.score then
+      return a.score > b.score
+    end
+    if #a.choice.text ~= #b.choice.text then
+      return #a.choice.text < #b.choice.text
+    end
+    return a.choice.text < b.choice.text
+  end)
+  local filtered = {}
+  for i, match in ipairs(matches) do
+    filtered[i] = match.choice
+  end
+  return filtered
+end
+
+local passChoices = {}
+local passVisibleCount = 0
+
 local passChooser = hs.chooser.new(function(choice)
   if not choice then
     return
@@ -142,20 +222,78 @@ local passChooser = hs.chooser.new(function(choice)
 end)
 passChooser:placeholderText("gopass")
 
+-- With a query callback set, the chooser skips its own substring filtering.
+local function showPassMatches(query)
+  local filtered = fuzzyFilter(passChoices, query or "")
+  passVisibleCount = #filtered
+  passChooser:choices(filtered)
+  if passVisibleCount > 0 then
+    passChooser:selectedRow(1)
+  end
+end
+passChooser:queryChangedCallback(showPassMatches)
+
+local KEY_UP = hs.keycodes.map.up
+local KEY_DOWN = hs.keycodes.map.down
+
+-- The query field otherwise treats Up/Down as start/end of line once it has text.
+local function navigatePassChooser(event)
+  if not passChooser:isVisible() then
+    return false
+  end
+  local keyCode = event:getKeyCode()
+  local step = (keyCode == KEY_UP and -1) or (keyCode == KEY_DOWN and 1)
+  local flags = event:getFlags()
+  if not step or flags.cmd or flags.alt or flags.ctrl or flags.shift then
+    return false
+  end
+  if passVisibleCount > 0 then
+    local row = math.max(1, math.min(passVisibleCount, passChooser:selectedRow() + step))
+    passChooser:selectedRow(row)
+  end
+  return true
+end
+
 local function gopassPicker()
   runGopass({ "ls", "--flat" }, function(code, out, err)
     if code ~= 0 then
       alertGopassError(err)
       return
     end
-    local choices = {}
+    passChoices = {}
     for line in out:gmatch("[^\r\n]+") do
-      choices[#choices + 1] = { text = line }
+      passChoices[#passChoices + 1] = { text = line, lower = line:lower() }
     end
-    passChooser:choices(choices):show()
+    passChooser:query(nil)
+    showPassMatches("")
+    passChooser:show()
   end)
 end
 hs.hotkey.bind({ "alt", "shift", "ctrl" }, "p", gopassPicker)
+
+local EVENT_TYPES = hs.eventtap.event.types
+
+local function handle(event)
+  local eventType = event:getType()
+  if eventType == EVENT_TYPES.flagsChanged then
+    if event:getKeyCode() == LEFT_ALT_KEYCODE then
+      leftAltDown = event:getFlags().alt
+    end
+    return onFlagsChanged(event)
+  end
+  if eventType == EVENT_TYPES.keyDown and leftAltDown and event:getKeyCode() == M_KEYCODE then
+    local flags = event:getFlags()
+    if not (flags.cmd or flags.ctrl or flags.shift) then
+      tileModal:enter()
+      hs.alert.show("tile: h/l/j/k", 0.5)
+      return true
+    end
+  end
+  if eventType == EVENT_TYPES.keyDown and navigatePassChooser(event) then
+    return true
+  end
+  return markModifierUse()
+end
 
 -- Menu bar agent-berth status, mirroring waybar's custom/agent-berth widget.
 
