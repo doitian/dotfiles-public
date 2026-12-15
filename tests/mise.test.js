@@ -49,7 +49,7 @@ test("mise validation fails for missing task dependencies", async () => {
   expect((await sandbox.run(["tasks", "validate"])).exitCode).not.toBe(0);
 });
 
-test.each(["g:up:uv", "g:up:bun", "g:up:plugins", "g:add:bun:all", "g:add:gh:all"])(
+test.each(["g:up:uv", "g:up:bun", "g:up:plugins", "g:up:repos", "g:add:bun:all", "g:add:gh:all"])(
   "%s resolves its command without executing it",
   async (name) => {
     const info = await sandbox.run(["tasks", "info", name, "--json"]);
@@ -75,12 +75,14 @@ test("installer sprite selects the platform's command and shell", async () => {
   expect(task.run.join("\n")).not.toContain(windows ? "| bash" : "Invoke-WebRequest");
 });
 
-test("g:up alias chooses the platform updater and then cleanup", async () => {
+test("g:up alias pulls the local checkouts, chooses the platform updater, and then cleans up", async () => {
   const output = await run("run", "--dry-run", "g:up");
+  const repos = "g-up-repos";
   const update = windows ? "g-up-all-windows" : macos ? "g-up-all-macos" : "g-up-all-linux";
   const clean = windows ? "scoop cleanup -a -k" : macos ? "brew cleanup" : "true";
   expect(output).toContain(update);
   expect(output).toContain(clean);
+  expect(output.indexOf(repos)).toBeLessThan(output.indexOf(update));
   expect(output.indexOf(update)).toBeLessThan(output.indexOf(clean));
 });
 

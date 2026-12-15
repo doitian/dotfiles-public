@@ -34,6 +34,12 @@ description = "Update user-scope plugins for pi, opencode, and claude"
 dir = "~"
 run = "g-up-plugins"
 
+[tasks."g:up:repos"]
+hide = true
+description = "Pull the dotfiles and herdr-plugins checkouts, then rebuild and reinstall them"
+dir = "~"
+run = "g-up-repos"
+
 [tasks."g:add:uv:all"]
 hide = true
 description = "Install uv tools"
@@ -89,6 +95,7 @@ alias = "g:up"
 description = "Update all apps"
 dir = "~"
 raw = true
+depends = ["g:up:repos"]
 depends_post = ["g:clean:all"]
 run = "{% if os() == 'macos' %}g-up-all-macos{% else %}g-up-all-linux{% endif %}"
 run_windows = "g-up-all-windows"

@@ -13,10 +13,18 @@ export function spawnSyncOrExit(...args) {
   }
 }
 
-export async function spawnOrExit(...args) {
-  const proc = Bun.spawn(args, { stdio: ["inherit", "inherit", "inherit"], env: process.env });
+async function spawnAndExit(args, options) {
+  const proc = Bun.spawn(args, { stdio: ["inherit", "inherit", "inherit"], env: process.env, ...options });
   await proc.exited;
   if (proc.exitCode !== 0) {
     process.exit(proc.exitCode ?? 128 + (constants.signals[proc.signalCode] ?? 0));
   }
+}
+
+export async function spawnOrExit(...args) {
+  await spawnAndExit(args, {});
+}
+
+export async function spawnInOrExit(cwd, ...args) {
+  await spawnAndExit(args, { cwd });
 }
