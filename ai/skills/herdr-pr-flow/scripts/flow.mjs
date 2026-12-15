@@ -3,19 +3,22 @@
 // state, squash merge it, and clean it all up. The judgment between those steps is in ../SKILL.md.
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 
 const USAGE = `usage: bun flow.mjs <command> [options]
 
   new --branch NAME [--base BRANCH] [--remote NAME] [--review agent|online] [--reviewer LOGIN[,LOGIN]]
       [--no-space] [--no-setup]
       Make the work item: a worktree on a new branch from <remote>/<base>, set up with
-      \`git-wta --setup <repo> .\`, and a Herdr space for it.
+      \`git-wta --setup <repo> .\`, and a Herdr space for it. Also checks that a program started by hc
+      can reach the remote with git (agentGit in the output).
   launch SLUG --role worker|reviewer (--agent NAME [--model M] [--mode M] [--arg A]... | --template NAME)
-      --message-file FILE
-      Start the worker or reviewer agent in the worktree, in hc, with its first message.
+      [--task-file FILE] [--message-file FILE]
+      Start the worker or reviewer agent in the worktree, in hc. Its first message is
+      references/<role>.md, filled in. --task-file: the task, for the worker (needed) and kept for
+      the reviewer. --message-file: a whole first message of your own, in place of the reference.
   status SLUG      The PR's state and what to do next, as JSON.
   watch SLUG [--interval S] [--timeout S]
       Re-check every S seconds (default 60) until there is something to act on or the state changes;
@@ -30,6 +33,8 @@ const USAGE = `usage: bun flow.mjs <command> [options]
 
 const PROTECTED_BRANCHES = new Set(['main', 'master', 'develop', 'trunk']);
 const AGENT_MARKER = /<!--\s*herdr-flow-review\s+head=([0-9a-f]{7,40})\s+verdict=(pass|changes)\s*-->/i;
+const REFERENCES = new URL('../references/', import.meta.url);
+const NO_TASK = 'The orchestrator recorded no task text: take the intent from the PR description.';
 
 function die(msg, code = 2) {
   console.error(msg);
@@ -124,6 +129,22 @@ function defaultBranch(main, remote) {
   die(`can't tell ${remote}'s default branch; pass --base`, 1);
 }
 
+// An agent runs with hc's environment, not this shell's: an SSH agent that only an interactive profile exports
+// (.zshrc) is missing there, and the worker's `git push` fails. When this shell's agent is the fix, the worker's
+// brief names it.
+function agentGitAccess(worktree, remote, base) {
+  const probe = (env = []) => run(['hc', 'exec', '--cwd', worktree, '--timeout', '60', ...env.flatMap((e) => ['--env', e]),
+    '--', 'git', 'ls-remote', '--exit-code', '--heads', remote, base], { timeout: 90 });
+  const plain = probe();
+  if (plain.code === 0) return { ok: true };
+  const error = (plain.stderr || plain.stdout).trim().split(/\r?\n/).slice(0, 2).join(' ') || `exit ${plain.code}`;
+  const sock = process.env.SSH_AUTH_SOCK;
+  if (sock && probe([`SSH_AUTH_SOCK=${sock}`]).code === 0) {
+    return { ok: false, error, sshAuthSock: sock, note: `the worker is told to run git with SSH_AUTH_SOCK=${sock}; export it from a login profile and restart hc's core to fix this for every agent` };
+  }
+  return { ok: false, error, note: `a program started by hc can't reach ${remote} with git, so the worker can't push: fix that before launching it` };
+}
+
 function cmdNew(opts, repo) {
   const branch = opts.branch || die('--branch is needed');
   const remote = opts.remote || 'origin';
@@ -152,6 +173,8 @@ function cmdNew(opts, repo) {
 
   const state = { slug, branch, base, remote, repo: repo.main, worktree, review, space: null, pr: null, terminals: {}, created: new Date().toISOString() };
   saveState(file, state);
+  state.agentGit = agentGitAccess(worktree, remote, base);
+  saveState(file, state);
 
   if (!opts.noSetup) {
     // Setup output goes to stderr so stdout stays this command's JSON.
@@ -178,8 +201,22 @@ function cmdNew(opts, repo) {
 export function agentArgv({ agent, model, mode, args = [], template }, message) {
   if (template) return [template, message];
   if (agent === 'opencode') return ['opencode', ...(model ? ['mini', '--model', model] : []), ...args, '--prompt', message];
-  const pre = agent === 'codex' ? ['--no-daemon'] : agent === 'claude' && mode ? ['--permission-mode', mode] : [];
+  // pi asks whether to trust a folder it hasn't seen, and a new worktree is one: unanswered, the first message is lost.
+  const trust = agent === 'pi' && !args.some((a) => ['--approve', '-a', '--no-approve', '-na'].includes(a));
+  const pre = agent === 'codex' ? ['--no-daemon'] : agent === 'claude' && mode ? ['--permission-mode', mode] : trust ? ['--approve'] : [];
   return [agent, ...pre, ...(model ? ['--model', model] : []), ...args, message];
+}
+
+// {{NAME}} becomes its value; a {{#NAME}}...{{/NAME}} block stays only when NAME has one. {{TASK}} goes in last and
+// as it is, so braces in the task's own text are never read as placeholders.
+export function buildMessage(template, vars, task) {
+  const text = template
+    .replace(/\{\{#([A-Z_]+)\}\}\n?([\s\S]*?)\{\{\/\1\}\}\n?/g, (_, k, body) => (vars[k] == null ? '' : body))
+    .replace(/\{\{([A-Z_]+)\}\}/g, (m, k) => (vars[k] == null ? m : String(vars[k])));
+  const left = text.replaceAll('{{TASK}}', '').match(/\{\{[#/]?[A-Z_]+\}\}/g);
+  if (left) throw new Error(`the message still has placeholders: ${[...new Set(left)].join(' ')}`);
+  if (text.includes('{{TASK}}') && !task) throw new Error('the message needs the task: pass --task-file');
+  return text.replaceAll('{{TASK}}', () => task).trim();
 }
 
 function cmdLaunch(opts, repo) {
@@ -187,11 +224,26 @@ function cmdLaunch(opts, repo) {
   const role = opts.role;
   if (!['worker', 'reviewer'].includes(role)) die('--role is worker or reviewer');
   if (!opts.agent && !opts.template) die('--agent or --template is needed');
-  if (!opts.messageFile) die('--message-file is needed');
+  const orch = process.env.HC_TERMINAL_ID || die('HC_TERMINAL_ID is not set: launch from inside herdr-core, so the agent can report to you', 1);
 
-  const message = fill(readFileSync(opts.messageFile, 'utf8'), state).trim();
-  const left = message.match(/\{\{[A-Z_]+\}\}/g);
-  if (left) die(`the message still has placeholders: ${[...new Set(left)].join(' ')}`);
+  if (role === 'reviewer') {
+    const pr = fetchPr(state);
+    if (pr?.state !== 'OPEN') die(`no open PR for ${state.branch}: the reviewer needs one to review`, 1);
+    state.pr = { number: pr.number, url: pr.url, head: pr.headRefOid };
+  }
+  const taskFile = `${repo.stateDir}/${state.slug}.task.md`;
+  if (opts.taskFile) writeFileSync(taskFile, readFileSync(opts.taskFile, 'utf8').trim() + '\n');
+  const task = existsSync(taskFile) ? readFileSync(taskFile, 'utf8').trim() : role === 'reviewer' ? NO_TASK : null;
+  const template = readFileSync(opts.messageFile ?? new URL(`${role}.md`, REFERENCES), 'utf8');
+  const message = buildMessage(template, {
+    SLUG: state.slug, BRANCH: state.branch, BASE: state.base, REMOTE: state.remote, WORKTREE: state.worktree, REPO: state.repo,
+    ORCH: orch, PR: state.pr?.number, PR_URL: state.pr?.url, HEAD: state.pr?.head, SSH_AUTH_SOCK: state.agentGit?.sshAuthSock,
+  }, task);
+  const warnings = [];
+  if (role === 'worker' && !message.includes(orch)) {
+    warnings.push(`the message never names you (${orch}), so the worker won't report: pass the task with --task-file to wrap it in references/worker.md`);
+  }
+  if (role === 'worker' && state.agentGit?.ok === false && !state.agentGit.sshAuthSock) warnings.push(state.agentGit.note);
 
   const mode = opts.mode ?? (opts.agent === 'claude' ? 'auto' : undefined);
   const argv = agentArgv({ agent: opts.agent, model: opts.model, mode, args: opts.args, template: opts.template }, message);
@@ -205,15 +257,7 @@ function cmdLaunch(opts, repo) {
   state.terminals[role] = out.address ?? name;
   state[`${role}Agent`] = opts.template ? { template: opts.template } : { agent: opts.agent, model: opts.model ?? null };
   saveState(file, state);
-  print({ role, address: state.terminals[role], name, hc: out });
-}
-
-function fill(text, state) {
-  const vars = {
-    SLUG: state.slug, BRANCH: state.branch, BASE: state.base, REMOTE: state.remote, WORKTREE: state.worktree,
-    REPO: state.repo, ORCH: process.env.HC_TERMINAL_ID, PR: state.pr?.number, PR_URL: state.pr?.url, HEAD: state.pr?.head,
-  };
-  return text.replace(/\{\{([A-Z_]+)\}\}/g, (m, k) => (vars[k] == null ? m : String(vars[k])));
+  print({ role, address: state.terminals[role], name, ...(warnings.length ? { warnings } : {}), hc: out });
 }
 
 // ---------------------------------------------------------------- status
@@ -231,19 +275,33 @@ function fetchPr(state) {
   return JSON.parse(r.stdout);
 }
 
-const THREADS_QUERY = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){
-reviewThreads(first:100){nodes{id isResolved isOutdated path line comments(first:1){nodes{author{login} body url}}}}}}}`;
+// The reviews come from here too: `gh pr view --json reviews` has no URL for a review.
+const REVIEW_QUERY = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){
+reviewThreads(first:100){nodes{id isResolved isOutdated path line comments(first:30){nodes{author{login} body url pullRequestReview{url}}}}}
+reviews(last:100){nodes{url body state submittedAt author{login} commit{oid}}}}}}`;
 
-function fetchThreads(state, pr) {
-  const m = /github\.com\/([^/]+)\/([^/]+)\/pull\/(\d+)/.exec(pr.url);
-  if (!m) return [];
-  const out = json(['gh', 'api', 'graphql', '-f', `query=${THREADS_QUERY}`, '-f', `owner=${m[1]}`, '-f', `name=${m[2]}`,
-    '-F', `number=${m[3]}`], { cwd: state.repo, timeout: 60 });
-  return out.data.repository.pullRequest.reviewThreads.nodes.map((t) => ({
-    id: t.id, isResolved: t.isResolved, isOutdated: t.isOutdated, path: t.path, line: t.line,
-    author: t.comments.nodes[0]?.author?.login ?? null, body: t.comments.nodes[0]?.body ?? '', url: t.comments.nodes[0]?.url ?? null,
-  }));
+export function reviewData(pullRequest) {
+  const threads = pullRequest.reviewThreads.nodes.map((t) => {
+    const [first, ...rest] = t.comments.nodes;
+    return {
+      id: t.id, isResolved: t.isResolved, isOutdated: t.isOutdated, path: t.path, line: t.line,
+      author: first?.author?.login ?? null, body: first?.body ?? '', url: first?.url ?? null, review: first?.pullRequestReview?.url ?? null,
+      replies: rest.map((c) => ({ author: c.author?.login ?? null, body: c.body ?? '' })),
+    };
+  });
+  return { threads, reviews: pullRequest.reviews.nodes };
 }
+
+function fetchReviewData(state, pr) {
+  const m = /github\.com\/([^/]+)\/([^/]+)\/pull\/(\d+)/.exec(pr.url);
+  if (!m) return { threads: [], reviews: null };
+  const out = json(['gh', 'api', 'graphql', '-f', `query=${REVIEW_QUERY}`, '-f', `owner=${m[1]}`, '-f', `name=${m[2]}`,
+    '-F', `number=${m[3]}`], { cwd: state.repo, timeout: 60 });
+  return reviewData(out.data.repository.pullRequest);
+}
+
+// `hc get` gives an agent's status as { app, state, msg }; `hc ls` and plain programs give a string or nothing.
+export const statusOf = (status) => (status && typeof status === 'object' ? status.state ?? null : status ?? null);
 
 function workerState(state) {
   const addr = state.terminals?.worker;
@@ -251,7 +309,7 @@ function workerState(state) {
   const r = run(['hc', 'get', addr, '--json']);
   if (r.code !== 0) return { address: addr, state: 'gone' };
   const t = JSON.parse(r.stdout);
-  return { address: addr, state: t.state, status: t.status ?? null };
+  return { address: addr, state: t.state, status: statusOf(t.status) };
 }
 
 function localState(state) {
@@ -262,6 +320,7 @@ function localState(state) {
 }
 
 const normLogin = (s) => String(s ?? '').toLowerCase().replace(/^@/, '').replace(/\[bot\]$/, '');
+const clip = (s, n = 4000) => (s.length > n ? `${s.slice(0, n)}… [${s.length - n} more characters: read it at its url]` : s);
 
 export function classifyCheck(c) {
   if (c.__typename === 'StatusContext' || 'state' in c && !('status' in c)) {
@@ -287,6 +346,11 @@ export function evaluate({ pr, threads = [], review = { mode: 'agent', reviewers
   if (busy) waiting.push({ kind: 'worker_busy', detail: `the worker (${worker.address}) is working` });
 
   if (!pr) {
+    // Only a worker known to have stopped: one that has reported nothing yet may still be starting.
+    const stopped = worker && (worker.state !== 'live' || worker.status === 'done');
+    if (stopped && !needsUser.length) {
+      problems.push({ kind: 'no_pr', detail: `the worker stopped without opening a PR${local?.dirty ? ', with uncommitted changes in the worktree' : ''}: tell it to commit, push and open one` });
+    }
     return { verdict: needsUser.length ? 'blocked' : 'no_pr', problems, waiting, needsUser, worker, local };
   }
   const base = { number: pr.number, url: pr.url, head: pr.headRefOid, state: pr.state };
@@ -319,7 +383,11 @@ export function evaluate({ pr, threads = [], review = { mode: 'agent', reviewers
   if (open.length) {
     problems.push({
       kind: 'review_threads', detail: `${open.length} unresolved review thread(s)`,
-      threads: open.map((t) => ({ id: t.id, author: t.author, path: t.path, line: t.line, outdated: t.isOutdated, url: t.url, body: t.body.slice(0, 400) })),
+      // Whole, with the replies: the worker gets the finding as written, and a decline or a pushback is in the replies.
+      threads: open.map((t) => ({
+        id: t.id, author: t.author, path: t.path, line: t.line, outdated: t.isOutdated, url: t.url, body: clip(t.body),
+        ...(t.replies?.length ? { replies: t.replies.map((r) => ({ author: r.author, body: clip(r.body) })) } : {}),
+      })),
     });
   }
   if (pr.reviewDecision === 'CHANGES_REQUESTED') {
@@ -342,14 +410,23 @@ export function evaluate({ pr, threads = [], review = { mode: 'agent', reviewers
       ...(pr.reviews ?? []).map((r) => ({ at: r.submittedAt, body: r.body, url: r.url ?? null })),
       ...(pr.comments ?? []).map((c) => ({ at: c.createdAt, body: c.body, url: c.url ?? null })),
     ].map((x) => ({ ...x, m: AGENT_MARKER.exec(x.body ?? '') })).filter((x) => x.m)
-      .map((x) => ({ at: x.at, head: x.m[1].toLowerCase(), verdict: x.m[2].toLowerCase(), url: x.url }))
+      .map((x) => ({ at: x.at, head: x.m[1].toLowerCase(), verdict: x.m[2].toLowerCase(), url: x.url, body: x.body }))
       .sort((a, b) => String(a.at).localeCompare(String(b.at)));
-    const last = marks.at(-1);
-    const onHead = !!last && pr.headRefOid.toLowerCase().startsWith(last.head);
-    reviewInfo = { mode: 'agent', rounds: marks.length, last: last ?? null, onHead };
-    if (!last) waiting.push({ kind: 'needs_review', detail: 'no agent review yet' });
+    const { body: lastBody, ...last } = marks.at(-1) ?? {};
+    const reviewed = marks.length > 0;
+    const onHead = reviewed && pr.headRefOid.toLowerCase().startsWith(last.head);
+    reviewInfo = { mode: 'agent', rounds: marks.length, last: reviewed ? last : null, onHead };
+    // A worker that declines every finding pushes nothing: the threads of that review are all resolved and the head is
+    // the one it reviewed. The reviewer then judges the answers; nothing is left for the worker.
+    const own = reviewed && last.url ? threads.filter((t) => t.review === last.url) : [];
+    const answered = own.length > 0 && own.every((t) => t.isResolved);
+    if (!reviewed) waiting.push({ kind: 'needs_review', detail: 'no agent review yet' });
     else if (!onHead) waiting.push({ kind: 'needs_review', detail: `the last review was of ${last.head.slice(0, 9)}, not the head`, stale: true });
-    else if (last.verdict === 'changes') problems.push({ kind: 'review_changes', detail: 'the reviewer asked for changes', url: last.url });
+    else if (last.verdict === 'changes' && answered) {
+      waiting.push({ kind: 'needs_review', detail: 'every thread of the last review is resolved and nothing was pushed: ask the reviewer to re-review this head', answered: true });
+    } else if (last.verdict === 'changes') {
+      problems.push({ kind: 'review_changes', detail: 'the reviewer asked for changes', url: last.url, body: clip(lastBody ?? '') });
+    }
   }
 
   if (!problems.length && !waiting.length && !needsUser.length && pr.mergeStateStatus === 'BLOCKED') {
@@ -366,7 +443,8 @@ export function evaluate({ pr, threads = [], review = { mode: 'agent', reviewers
 
 function assess(state) {
   const pr = fetchPr(state);
-  const threads = pr && pr.state === 'OPEN' ? fetchThreads(state, pr) : [];
+  const { threads, reviews } = pr?.state === 'OPEN' ? fetchReviewData(state, pr) : { threads: [], reviews: null };
+  if (reviews) pr.reviews = reviews;
   return evaluate({ pr, threads, review: state.review, worker: workerState(state), local: localState(state) });
 }
 
@@ -473,9 +551,13 @@ function cmdCleanup(opts, repo) {
     step(`hc rm ${t.address}`, run(['hc', 'rm', t.address]));
   }
   if (space && step(`close space ${state.slug}`, run(['herdr-app', 'do', 'space.close', '--id', state.space, '--confirmed', 'true']))) {
-    // Closing ends the space's own terminals (its first tab's shell); their records stay until removed.
+    // Closing ends the space's own terminals (its first tab's shell) a moment later, and `hc rm` refuses a running
+    // one: end each here first. Their records stay until removed.
     for (const t of space.tabs.flatMap((tab) => tab.terminals.map((x) => x.terminal))) {
-      if (!mine.some((m) => m.address === t)) step(`hc rm ${t}`, run(['hc', 'rm', t]));
+      if (mine.some((m) => m.address === t)) continue;
+      run(['hc', 'kill', t]);
+      const r = run(['hc', 'rm', t]);
+      step(`hc rm ${t}`, /"kind":\s*"not_found"/.test(r.stderr + r.stdout) ? { code: 0 } : r);
     }
   }
 
@@ -499,6 +581,7 @@ function cmdCleanup(opts, repo) {
   }
 
   rmSync(file, { force: true });
+  rmSync(file.replace(/\.json$/, '.task.md'), { force: true });
   print({ cleaned: steps.every((s) => s.ok), steps });
 }
 
@@ -526,6 +609,10 @@ async function main() {
   }
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
-  main().catch((e) => die(String(e?.message ?? e), 1));
+// By real path: node resolves a symlinked skills folder in import.meta.url and not in argv, and comparing the two as
+// given made every command do nothing and exit 0.
+function isMain() {
+  try { return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; }
 }
+
+if (isMain()) main().catch((e) => die(String(e?.message ?? e), 1));

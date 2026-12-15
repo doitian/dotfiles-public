@@ -1,5 +1,11 @@
 import { expect, test } from "bun:test";
-import { agentArgv, classifyCheck, evaluate } from "../ai/skills/herdr-pr-flow/scripts/flow.mjs";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { agentArgv, buildMessage, classifyCheck, evaluate, reviewData, statusOf } from "../ai/skills/herdr-pr-flow/scripts/flow.mjs";
+
+const SKILL = join(import.meta.dir, "../ai/skills/herdr-pr-flow");
 
 const HEAD = "abcdef1234567890";
 const URL = "https://github.com/octo/repo/pull/7";
@@ -110,10 +116,68 @@ test("evaluate treats a changes verdict on the head as a problem to fix", () => 
 
   expect(result.verdict).toBe("fix");
   expect(result.problems).toEqual([
-    { kind: "review_changes", detail: "the reviewer asked for changes", url: `${URL}#r2` },
+    { kind: "review_changes", detail: "the reviewer asked for changes", url: `${URL}#r2`, body: marker(HEAD, "changes") },
   ]);
   expect(result.review).toMatchObject({ rounds: 1, onHead: true });
-  expect(result.review.last.verdict).toBe("changes");
+  expect(result.review.last).toEqual({ at: "2026-01-02T00:00:00Z", head: HEAD, verdict: "changes", url: `${URL}#r2` });
+});
+
+test("a changes review whose threads are all resolved on the same head waits for a re-review", () => {
+  const pr = makePr({ reviews: [review(HEAD, "changes", `${URL}#r2`)] });
+  const thread = (overrides) => ({
+    id: "T1", isResolved: true, isOutdated: false, path: "src/a.js", line: 1, author: "octocat", body: "wrong", url: null,
+    review: `${URL}#r2`, replies: [], ...overrides,
+  });
+
+  const declined = evaluate({ pr, threads: [thread()], review: AGENT_REVIEW });
+  expect(declined.verdict).toBe("wait");
+  expect(declined.problems).toEqual([]);
+  expect(declined.waiting).toEqual([
+    {
+      kind: "needs_review",
+      detail: "every thread of the last review is resolved and nothing was pushed: ask the reviewer to re-review this head",
+      answered: true,
+    },
+  ]);
+
+  const open = evaluate({ pr, threads: [thread(), thread({ id: "T2", isResolved: false })], review: AGENT_REVIEW });
+  expect(open.verdict).toBe("fix");
+  expect(kinds(open.problems)).toEqual(["review_threads", "review_changes"]);
+
+  // Threads of an earlier review say nothing about this one, whose findings may all be in its body.
+  const bodyOnly = evaluate({ pr, threads: [thread({ review: `${URL}#r1` })], review: AGENT_REVIEW });
+  expect(bodyOnly.verdict).toBe("fix");
+  expect(kinds(bodyOnly.problems)).toEqual(["review_changes"]);
+});
+
+test("without a PR, a stopped worker is a problem and a working one is a wait", () => {
+  const stopped = evaluate({ worker: { address: "w-1", state: "live", status: "done" }, local: { dirty: true, head: HEAD } });
+  expect(stopped.verdict).toBe("no_pr");
+  expect(stopped.problems).toEqual([
+    {
+      kind: "no_pr",
+      detail: "the worker stopped without opening a PR, with uncommitted changes in the worktree: tell it to commit, push and open one",
+    },
+  ]);
+
+  const exited = evaluate({ worker: { address: "w-1", state: "finished", status: null } });
+  expect(kinds(exited.problems)).toEqual(["no_pr"]);
+
+  const working = evaluate({ worker: { address: "w-1", state: "live", status: "working" } });
+  expect(working.verdict).toBe("no_pr");
+  expect(working.problems).toEqual([]);
+  expect(kinds(working.waiting)).toEqual(["worker_busy"]);
+
+  const starting = evaluate({ worker: { address: "w-1", state: "live", status: null } });
+  expect(starting.problems).toEqual([]);
+});
+
+test("statusOf reads the state out of an agent's status report", () => {
+  expect(statusOf({ app: "pi", state: "working" })).toBe("working");
+  expect(statusOf({ app: "claude-code", msg: "x", state: "blocked" })).toBe("blocked");
+  expect(statusOf("done")).toBe("done");
+  expect(statusOf(null)).toBe(null);
+  expect(statusOf(undefined)).toBe(null);
 });
 
 test("a busy worker makes its unfinished work something to wait for", () => {
@@ -233,6 +297,7 @@ test("unresolved review threads and change requests are problems", () => {
       author: "octocat",
       body: "x".repeat(500),
       url: `${URL}#discussion_r1`,
+      replies: [{ author: "worker", body: "declined: out of scope" }],
     },
     { id: "T2", isResolved: true, isOutdated: false, path: "src/b.js", line: 3, author: "octocat", body: "done", url: null },
   ];
@@ -249,9 +314,18 @@ test("unresolved review threads and change requests are problems", () => {
       line: 12,
       outdated: false,
       url: `${URL}#discussion_r1`,
-      body: "x".repeat(400),
+      body: "x".repeat(500),
+      replies: [{ author: "worker", body: "declined: out of scope" }],
     },
   ]);
+
+  const long = evaluate({
+    pr: makePr({ reviews: [review()] }),
+    threads: [{ ...threads[0], body: "y".repeat(5000), replies: [] }],
+    review: AGENT_REVIEW,
+  });
+  expect(long.problems[0].threads[0].body).toBe(`${"y".repeat(4000)}… [1000 more characters: read it at its url]`);
+  expect(long.problems[0].threads[0]).not.toHaveProperty("replies");
 
   const changes = evaluate({
     pr: makePr({ reviewDecision: "CHANGES_REQUESTED", reviews: [review()] }),
@@ -395,4 +469,83 @@ test("agentArgv builds each agent's command", () => {
   expect(agentArgv({ agent: "opencode", args: ["--foo"] }, "do it")).toEqual(["opencode", "--foo", "--prompt", "do it"]);
 
   expect(agentArgv({ agent: "claude", template: "reviewer" }, "review it")).toEqual(["reviewer", "review it"]);
+
+  expect(agentArgv({ agent: "pi", model: "radius/gpt-6.2-sol" }, "do it")).toEqual([
+    "pi",
+    "--approve",
+    "--model",
+    "radius/gpt-6.2-sol",
+    "do it",
+  ]);
+  expect(agentArgv({ agent: "pi", args: ["--no-approve"] }, "do it")).toEqual(["pi", "--no-approve", "do it"]);
+});
+
+test("reviewData keeps each thread's review, its first comment and its replies", () => {
+  const data = reviewData({
+    reviewThreads: {
+      nodes: [
+        {
+          id: "T1", isResolved: false, isOutdated: true, path: "src/a.js", line: 4,
+          comments: {
+            nodes: [
+              { author: { login: "octocat" }, body: "finding", url: `${URL}#discussion_r1`, pullRequestReview: { url: `${URL}#r2` } },
+              { author: { login: "worker" }, body: "declined", url: `${URL}#discussion_r2`, pullRequestReview: { url: `${URL}#r3` } },
+            ],
+          },
+        },
+      ],
+    },
+    reviews: { nodes: [{ url: `${URL}#r2`, body: "summary", state: "COMMENTED", submittedAt: "2026-01-02T00:00:00Z" }] },
+  });
+  expect(data.threads).toEqual([
+    {
+      id: "T1", isResolved: false, isOutdated: true, path: "src/a.js", line: 4, author: "octocat", body: "finding",
+      url: `${URL}#discussion_r1`, review: `${URL}#r2`, replies: [{ author: "worker", body: "declined" }],
+    },
+  ]);
+  expect(data.reviews[0].url).toBe(`${URL}#r2`);
+});
+
+test("buildMessage fills placeholders, keeps optional blocks only with a value, and puts the task in as it is", () => {
+  const template = "to {{ORCH}}\n{{#SOCK}}\nuse {{SOCK}}\n{{/SOCK}}\n## Task\n\n{{TASK}}\n";
+  expect(buildMessage(template, { ORCH: "t1", SOCK: "/tmp/agent" }, "run ${{ matrix.os }} and {{FOO}} for $& $1")).toBe(
+    "to t1\nuse /tmp/agent\n## Task\n\nrun ${{ matrix.os }} and {{FOO}} for $& $1",
+  );
+  expect(buildMessage(template, { ORCH: "t1" }, "do it")).toBe("to t1\n## Task\n\ndo it");
+
+  expect(() => buildMessage(template, {}, "do it")).toThrow("the message still has placeholders: {{ORCH}}");
+  expect(() => buildMessage(template, { ORCH: "t1" }, null)).toThrow("pass --task-file");
+  expect(buildMessage("no task slot for {{ORCH}}", { ORCH: "t1" }, null)).toBe("no task slot for t1");
+});
+
+test("the reference briefs fill completely from what launch knows", () => {
+  const vars = {
+    SLUG: "item", BRANCH: "feat/x", BASE: "main", REMOTE: "origin", WORKTREE: "/w", REPO: "/r", ORCH: "t9",
+    PR: 7, PR_URL: URL, HEAD,
+  };
+  const worker = buildMessage(readFileSync(join(SKILL, "references/worker.md"), "utf8"), vars, "THE-TASK");
+  expect(worker).toContain("THE-TASK");
+  expect(worker).toContain("hc send t9");
+  expect(worker).not.toContain("SSH_AUTH_SOCK");
+  expect(buildMessage(readFileSync(join(SKILL, "references/worker.md"), "utf8"), { ...vars, SSH_AUTH_SOCK: "/tmp/agent.sock" }, "THE-TASK"))
+    .toContain("SSH_AUTH_SOCK=/tmp/agent.sock");
+
+  const reviewer = buildMessage(readFileSync(join(SKILL, "references/reviewer.md"), "utf8"), vars, "THE-TASK");
+  expect(reviewer).toContain("THE-TASK");
+  expect(reviewer).toContain(`head=${HEAD} verdict=`);
+});
+
+test("the script runs when it is started through a symlinked folder", () => {
+  const dir = mkdtempSync(join(tmpdir(), "herdr-pr-flow-"));
+  try {
+    symlinkSync(SKILL, join(dir, "skill"));
+    for (const runtime of ["bun", "node"]) {
+      const r = spawnSync(runtime, [join(dir, "skill/scripts/flow.mjs"), "--help"], { encoding: "utf8" });
+      if (r.error?.code === "ENOENT") continue;
+      expect(r.status).toBe(0);
+      expect(r.stdout).toContain("usage: bun flow.mjs <command>");
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

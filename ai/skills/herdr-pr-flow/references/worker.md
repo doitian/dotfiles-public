@@ -9,6 +9,12 @@ watches your PR, gets it reviewed, sends you what to fix, and merges it. It will
 
 - This folder is your own git worktree, on branch `{{BRANCH}}`, made from `{{REMOTE}}/{{BASE}}` and already set up.
   Work only here. Don't switch branches, and don't touch `{{BASE}}` or the main checkout at `{{REPO}}`.
+{{#SSH_AUTH_SOCK}}
+- This terminal doesn't have the SSH agent that git needs for `{{REMOTE}}`. Put `SSH_AUTH_SOCK={{SSH_AUTH_SOCK}}` in
+  front of every git command that talks to it (`fetch`, `pull`, `push`), as in
+  `SSH_AUTH_SOCK={{SSH_AUTH_SOCK}} git push -u {{REMOTE}} {{BRANCH}}`. Don't push to an HTTPS URL instead, and don't
+  change the remote or any git or SSH config.
+{{/SSH_AUTH_SOCK}}
 - Don't start other agents or sub-agents.
 
 ## How to finish
@@ -19,6 +25,8 @@ watches your PR, gets it reviewed, sends you what to fix, and merges it. It will
 3. Open a ready (not draft) PR against `{{BASE}}`: `gh pr create --base {{BASE}} --head {{BRANCH}}`, with a title and
    a body that say what changed and why, and how you tested it.
 4. Report to the orchestrator: `hc send {{ORCH}} "PR opened: <url>"`.
+
+The work isn't finished until the PR is open and you have reported it: the orchestrator is waiting on that message.
 
 Never merge, close or approve the PR, never force-push to `{{BASE}}`, and never rewrite history the PR already has
 (add commits; a rebase onto `{{BASE}}` is fine only when you are asked to resolve conflicts that way).
@@ -41,7 +49,8 @@ It sends review comments, CI failures and merge conflicts. For each batch:
 
   Findings sent without a thread id: fix or decline them the same way and say which in your report.
 
-Then report: `hc send {{ORCH}} "<what you fixed, what you declined and why, the new head sha>"`.
+Then report: `hc send {{ORCH}} "<what you fixed, what you declined and why, the new head sha>"`. When you declined
+everything and pushed nothing, say that instead of a sha: the reviewer is then asked to judge your replies.
 
 If you are stuck, or the task needs a decision only a person can make, say so with `hc send {{ORCH}}` and stop
 rather than guessing.
