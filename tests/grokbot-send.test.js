@@ -2,8 +2,10 @@ import { expect, test } from "bun:test";
 import {
   ENDPOINT_SECRET,
   TOKEN_SECRET,
+  botKeyFromEntry,
   getCredentials,
   run,
+  secretNamesForBot,
   send,
 } from "../src/grokbot-send.js";
 
@@ -179,4 +181,161 @@ test("run rejects an empty message before resolving credentials", async () => {
     secretOptions: { isTTY: false, store: memoryStore() },
     readInput: async () => " \n",
   })).rejects.toThrow("Message is empty");
+});
+
+test("secretNamesForBot keeps the default names and keys other bots by basename", () => {
+  expect(secretNamesForBot()).toEqual({ endpoint: ENDPOINT_SECRET, token: TOKEN_SECRET });
+  expect(secretNamesForBot("herdr")).toEqual({
+    endpoint: "grokbot-herdr-webhook-url",
+    token: "grokbot-herdr-webhook-token",
+  });
+  expect(botKeyFromEntry("key/grok-bot/herdr")).toBe("herdr");
+});
+
+test("bot keys are case-insensitive so seeded and looked-up names always agree", () => {
+  expect(botKeyFromEntry("key/grok-bot/Herdr")).toBe("herdr");
+  expect(secretNamesForBot("Herdr")).toEqual(secretNamesForBot("herdr"));
+  expect(secretNamesForBot("WEBHOOK-INBOX")).toEqual(secretNamesForBot());
+});
+
+test("run sends a recipient with its own secrets directly to that bot", async () => {
+  const { calls, fetchImpl } = recordingFetch();
+  const store = memoryStore({
+    "grokbot-herdr-webhook-url": "https://herdr.test/webhook",
+    "grokbot-herdr-webhook-token": "herdr-key",
+  });
+  await run(["-t", "Herdr", "hello"], {
+    env: { GROK_BOT_FROM: "queue" },
+    fetchImpl,
+    secretOptions: { isTTY: false, store },
+    readInput: async () => { throw new Error("stdin should not be read"); },
+  });
+  expect(calls).toHaveLength(1);
+  expect(calls[0][0]).toBe("https://herdr.test/webhook");
+  expect(calls[0][1].headers.Authorization).toBe("Bearer herdr-key");
+  expect(JSON.parse(calls[0][1].body)).toEqual({ from: "queue", to: ["Herdr"], message: "hello" });
+});
+
+test("run falls back to the default inbox for a recipient without its own secrets", async () => {
+  const { calls, fetchImpl } = recordingFetch();
+  await run(["-t", "Herdr", "hello"], {
+    env: { GROK_BOT_FROM: "queue" },
+    fetchImpl,
+    secretOptions: { isTTY: false, store: storedCredentials() },
+    readInput: async () => { throw new Error("stdin should not be read"); },
+  });
+  expect(calls).toHaveLength(1);
+  expect(calls[0][0]).toBe("https://example.test/stored");
+  expect(JSON.parse(calls[0][1].body).to).toEqual(["Herdr"]);
+});
+
+test("run splits mixed recipients across direct bot webhooks and the default inbox", async () => {
+  const { calls, fetchImpl } = recordingFetch();
+  const store = memoryStore({
+    [ENDPOINT_SECRET]: "https://example.test/stored",
+    [TOKEN_SECRET]: "stored-key",
+    "grokbot-herdr-webhook-url": "https://herdr.test/webhook",
+    "grokbot-herdr-webhook-token": "herdr-key",
+  });
+  await run(["-t", "Harbor,Herdr", "--to", "Scout", "hello"], {
+    env: { GROK_BOT_FROM: "queue" },
+    fetchImpl,
+    secretOptions: { isTTY: false, store },
+    readInput: async () => { throw new Error("stdin should not be read"); },
+  });
+  expect(calls.map(call => [call[0], JSON.parse(call[1].body).to])).toEqual([
+    ["https://example.test/stored", ["Harbor", "Scout"]],
+    ["https://herdr.test/webhook", ["Herdr"]],
+  ]);
+});
+
+test("run ignores a partially configured bot webhook", async () => {
+  const { calls, fetchImpl } = recordingFetch();
+  const store = memoryStore({
+    [ENDPOINT_SECRET]: "https://example.test/stored",
+    [TOKEN_SECRET]: "stored-key",
+    "grokbot-herdr-webhook-url": "https://herdr.test/webhook",
+  });
+  await run(["-t", "Herdr", "hello"], {
+    env: {},
+    fetchImpl,
+    secretOptions: { isTTY: false, store },
+    readInput: async () => { throw new Error("stdin should not be read"); },
+  });
+  expect(calls[0][0]).toBe("https://example.test/stored");
+});
+
+test("run sends directly without resolving default credentials that are absent", async () => {
+  const { calls, fetchImpl } = recordingFetch();
+  const store = memoryStore({
+    "grokbot-herdr-webhook-url": "https://herdr.test/webhook",
+    "grokbot-herdr-webhook-token": "herdr-key",
+  });
+  await run(["-t", "herdr", "hello"], {
+    env: {},
+    fetchImpl,
+    secretOptions: {
+      isTTY: true,
+      store,
+      ask: async () => { throw new Error("no prompt expected"); },
+    },
+    readInput: async () => { throw new Error("stdin should not be read"); },
+  });
+  expect(calls).toHaveLength(1);
+  expect(calls[0][0]).toBe("https://herdr.test/webhook");
+});
+
+test("run attempts every route and reports each failure by recipient", async () => {
+  const store = memoryStore({
+    [ENDPOINT_SECRET]: "https://example.test/stored",
+    [TOKEN_SECRET]: "stored-key",
+    "grokbot-herdr-webhook-url": "https://herdr.test/webhook",
+    "grokbot-herdr-webhook-token": "herdr-key",
+  });
+  const urls = [];
+  const fetchImpl = async url => {
+    urls.push(url);
+    if (url === "https://herdr.test/webhook") throw new Error("connection refused");
+    return new Response("{}");
+  };
+  const error = await run(["-t", "Harbor,Herdr", "hello"], {
+    env: {},
+    fetchImpl,
+    secretOptions: { isTTY: false, store },
+    readInput: async () => { throw new Error("stdin should not be read"); },
+  }).catch(cause => cause);
+  expect(urls).toEqual(["https://example.test/stored", "https://herdr.test/webhook"]);
+  expect(error.message).toBe("already sent to Harbor\nHerdr: connection refused");
+});
+
+test("run still delivers direct routes when the default inbox is unconfigured", async () => {
+  const { calls, fetchImpl } = recordingFetch();
+  const store = memoryStore({
+    "grokbot-herdr-webhook-url": "https://herdr.test/webhook",
+    "grokbot-herdr-webhook-token": "herdr-key",
+  });
+  const error = await run(["-t", "Harbor,Herdr", "hello"], {
+    env: {},
+    fetchImpl,
+    secretOptions: { isTTY: false, store },
+    readInput: async () => { throw new Error("stdin should not be read"); },
+  }).catch(cause => cause);
+  expect(calls.map(call => call[0])).toEqual(["https://herdr.test/webhook"]);
+  expect(error.message).toContain("already sent to Herdr");
+  expect(error.message).toContain("Harbor: Missing secret");
+});
+
+test("run surfaces secret store failures instead of quietly using the default inbox", async () => {
+  const store = {
+    async get() {
+      throw new Error("keychain locked");
+    },
+  };
+  const error = await run(["-t", "Herdr", "hello"], {
+    env: {},
+    fetchImpl: recordingFetch().fetchImpl,
+    secretOptions: { isTTY: false, store },
+    readInput: async () => { throw new Error("stdin should not be read"); },
+  }).catch(cause => cause);
+  expect(error.message).toBe("keychain locked");
 });

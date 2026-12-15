@@ -115,6 +115,17 @@ export async function gopass(name) {
   return { password, fields };
 }
 
+/** Entry paths below a gopass prefix, e.g. ["key/grok-bot/herdr"]. Empty when the prefix does not exist. */
+export async function gopassList(prefix) {
+  try {
+    const output = await $`gopass ls --flat ${prefix}`.text();
+    return output.split("\n").map(line => line.trim()).filter(Boolean);
+  } catch (error) {
+    if (error?.exitCode === 10) return [];
+    throw error;
+  }
+}
+
 export async function gopassFields(name) {
   return (await gopass(name)).fields
 }

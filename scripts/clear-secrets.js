@@ -4,6 +4,7 @@
  */
 import { secrets } from "bun";
 import { SERVICE_NAME } from "../src/lib/secrets.js";
+import { BOT_INDEX_SECRET, secretNamesForBot } from "../src/grokbot-send.js";
 
 export const CATEGORIES = {
   openai: ["openai-api-key", "openai-base-url", "openai-model"],
@@ -18,6 +19,22 @@ export const CATEGORIES = {
 };
 
 export const SECRET_NAMES = Object.values(CATEGORIES).flat();
+
+/** Every bot seeded by ev-secrets, read from the index Bun secrets cannot enumerate itself. */
+export async function indexedBotSecrets(store = secrets) {
+  const raw = await store.get({ service: SERVICE_NAME, name: BOT_INDEX_SECRET });
+  let keys;
+  try {
+    keys = JSON.parse(raw ?? "[]");
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(keys)) return [];
+  return keys.flatMap(key => {
+    const { endpoint, token } = secretNamesForBot(key);
+    return [endpoint, token];
+  });
+}
 
 if (import.meta.main) {
   function usage() {
@@ -35,6 +52,9 @@ if (import.meta.main) {
     names = CATEGORIES[arg];
   } else {
     usage();
+  }
+  if (arg === undefined || arg === "grokbot") {
+    names = [...new Set([...names, ...await indexedBotSecrets(), BOT_INDEX_SECRET])];
   }
 
   for (const name of names) {
