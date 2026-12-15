@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import {
-  CREDENTIALS_ENTRY,
+  ENDPOINT_SECRET,
+  TOKEN_SECRET,
   getCredentials,
   run,
   send,
@@ -17,12 +18,24 @@ function recordingFetch(response = new Response("{}")) {
   return { calls, fetchImpl };
 }
 
-function gopassEntry(name) {
-  expect(name).toBe(CREDENTIALS_ENTRY);
+function memoryStore(values = {}) {
+  const stored = new Map(Object.entries(values));
   return {
-    password: "gopass-key",
-    fields: new Map([["GROK_BOT_WEBHOOK_ENDPOINT", "https://example.test/gopass"]]),
+    stored,
+    async get({ name }) {
+      return stored.get(name);
+    },
+    async set({ name, value }) {
+      stored.set(name, value);
+    },
   };
+}
+
+function storedCredentials() {
+  return memoryStore({
+    [ENDPOINT_SECRET]: " https://example.test/stored ",
+    [TOKEN_SECRET]: " stored-key \n",
+  });
 }
 
 test("send posts the webhook payload with bearer authentication", async () => {
@@ -46,30 +59,73 @@ test("send includes HTTP errors without exposing the sender key", async () => {
     .rejects.toThrow("Grok Bot webhook error: 400 bad payload");
 });
 
-test("getCredentials prefers the environment and otherwise reads gopass once", async () => {
-  let reads = 0;
-  const readEntry = async name => {
-    reads++;
-    return gopassEntry(name);
-  };
-  expect(await getCredentials({}, readEntry)).toEqual({
-    endpoint: "https://example.test/gopass",
-    token: "gopass-key",
+test("getCredentials reads both values from Bun secrets", async () => {
+  expect(await getCredentials({}, { isTTY: false, store: storedCredentials() })).toEqual({
+    endpoint: "https://example.test/stored",
+    token: "stored-key",
   });
-  expect(reads).toBe(1);
-  expect(await getCredentials({
-    GROK_BOT_WEBHOOK_ENDPOINT: "https://example.test/env",
-    GROK_BOT_WEBHOOK_TOKEN: "env-key",
-  }, readEntry)).toEqual({ endpoint: "https://example.test/env", token: "env-key" });
-  expect(reads).toBe(1);
 });
 
-test("run supports comma-separated recipients and gopass credentials", async () => {
+test("getCredentials prefers the environment over Bun secrets", async () => {
+  let reads = 0;
+  const store = memoryStore();
+  const counted = {
+    async get(args) {
+      reads++;
+      return store.get(args);
+    },
+  };
+  expect(await getCredentials({
+    GROK_BOT_WEBHOOK_URL: " https://example.test/env ",
+    GROK_BOT_WEBHOOK_TOKEN: "env-key",
+  }, { isTTY: false, store: counted })).toEqual({
+    endpoint: "https://example.test/env",
+    token: "env-key",
+  });
+  expect(reads).toBe(0);
+});
+
+test("getCredentials accepts GROK_BOT_WEBHOOK_ENDPOINT as an alias", async () => {
+  expect(await getCredentials({
+    GROK_BOT_WEBHOOK_ENDPOINT: "https://example.test/alias",
+    GROK_BOT_WEBHOOK_TOKEN: "env-key",
+  }, { isTTY: false, store: memoryStore() })).toEqual({
+    endpoint: "https://example.test/alias",
+    token: "env-key",
+  });
+});
+
+test("getCredentials reports a missing secret and how to seed it", async () => {
+  const error = await getCredentials({}, { isTTY: false, store: memoryStore() })
+    .catch(cause => cause);
+  expect(error.message).toContain(`Missing secret "${ENDPOINT_SECRET}"`);
+  expect(error.message).toContain("bun run ev-secrets");
+});
+
+test("getCredentials prompts for each missing secret in order", async () => {
+  const store = memoryStore();
+  const prompts = [];
+  const result = await getCredentials({}, {
+    isTTY: true,
+    store,
+    ask: async question => {
+      prompts.push(question);
+      return `value-${prompts.length}`;
+    },
+  });
+  expect(prompts).toEqual([
+    `Enter value for ${ENDPOINT_SECRET}: `,
+    `Enter value for ${TOKEN_SECRET}: `,
+  ]);
+  expect(result).toEqual({ endpoint: "value-1", token: "value-2" });
+});
+
+test("run supports comma-separated recipients and stored credentials", async () => {
   const { calls, fetchImpl } = recordingFetch();
   await run(["--from", "someone", "--to", "Scout, Harbor", "hello", "world"], {
     env: {},
     fetchImpl,
-    readEntry: gopassEntry,
+    secretOptions: { isTTY: false, store: storedCredentials() },
     readInput: async () => { throw new Error("stdin should not be read"); },
   });
   expect(JSON.parse(calls[0][1].body)).toEqual({
@@ -84,11 +140,11 @@ test("run supports repeated recipients, stdin, and the default sender", async ()
   await run(["-t", "Scout", "--to", "Harbor"], {
     env: {
       GROK_BOT_FROM: "queue",
-      GROK_BOT_WEBHOOK_ENDPOINT: credentials.endpoint,
+      GROK_BOT_WEBHOOK_URL: credentials.endpoint,
       GROK_BOT_WEBHOOK_TOKEN: credentials.token,
     },
     fetchImpl,
-    readEntry: async () => { throw new Error("gopass should not be read"); },
+    secretOptions: { isTTY: false, store: memoryStore() },
     readInput: async () => "line one\nline two\n",
   });
   expect(JSON.parse(calls[0][1].body)).toEqual({
@@ -103,11 +159,11 @@ test("run allows the recipient to be omitted", async () => {
   await run(["hello", "world"], {
     env: {
       GROK_BOT_FROM: "queue",
-      GROK_BOT_WEBHOOK_ENDPOINT: credentials.endpoint,
+      GROK_BOT_WEBHOOK_URL: credentials.endpoint,
       GROK_BOT_WEBHOOK_TOKEN: credentials.token,
     },
     fetchImpl,
-    readEntry: async () => { throw new Error("gopass should not be read"); },
+    secretOptions: { isTTY: false, store: memoryStore() },
     readInput: async () => { throw new Error("stdin should not be read"); },
   });
   expect(JSON.parse(calls[0][1].body)).toEqual({
@@ -120,7 +176,7 @@ test("run allows the recipient to be omitted", async () => {
 test("run rejects an empty message before resolving credentials", async () => {
   await expect(run([], {
     env: {},
-    readEntry: async () => { throw new Error("gopass should not be read"); },
+    secretOptions: { isTTY: false, store: memoryStore() },
     readInput: async () => " \n",
   })).rejects.toThrow("Message is empty");
 });

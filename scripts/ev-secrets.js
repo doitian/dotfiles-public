@@ -11,10 +11,11 @@ export async function main(args = Bun.argv.slice(2), { readEntry = gopass, store
   }
 
   const openaiEntry = args[0] ?? "default"
-  const [openai, pushover, flomo] = await Promise.all([
+  const [openai, pushover, flomo, grokbot] = await Promise.all([
     readEntry(`key/openai/${openaiEntry}`),
     readEntry("web/pushover.net/ian"),
     readEntry("web/flomoapp.com/ian"),
+    readEntry("key/grok-bot/webhook-inbox"),
   ]);
 
   await set("openai-api-key", openai.password);
@@ -27,6 +28,9 @@ export async function main(args = Bun.argv.slice(2), { readEntry = gopass, store
   await set("pushover-desktop-notification-token", pushover.fields.get("desktop-notification"));
 
   await set("flomo-mcp-token", flomo.fields.get("FLOMO_MCP_TOKEN"));
+
+  await set("grokbot-webhook-url", grokbot.fields.get("webhook_url"));
+  await set("grokbot-webhook-token", grokbot.password);
 }
 
 if (import.meta.main) main().catch(error => {

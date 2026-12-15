@@ -14,6 +14,7 @@ export const CATEGORIES = {
     "pushover-agent-token",
     "pushover-desktop-notification-token",
   ],
+  grokbot: ["grokbot-webhook-url", "grokbot-webhook-token"],
 };
 
 export const SECRET_NAMES = Object.values(CATEGORIES).flat();
@@ -21,7 +22,7 @@ export const SECRET_NAMES = Object.values(CATEGORIES).flat();
 if (import.meta.main) {
   function usage() {
     process.stderr.write(
-      "Usage: bun run clear-secrets [openai|opencode|pushover]\n  No args = clear all categories.\n",
+      "Usage: bun run clear-secrets [openai|opencode|pushover|grokbot]\n  No args = clear all categories.\n",
     );
     process.exit(1);
   }
