@@ -3,9 +3,9 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { agentArgv, buildMessage, classifyCheck, evaluate, reviewData, statusOf } from "../ai/skills/herdr-pr-flow/scripts/flow.mjs";
+import { agentArgv, buildMessage, classifyCheck, evaluate, reviewData, statusOf } from "../ai/skills/herdr-orchestrator/scripts/flow.mjs";
 
-const SKILL = join(import.meta.dir, "../ai/skills/herdr-pr-flow");
+const SKILL = join(import.meta.dir, "../ai/skills/herdr-orchestrator");
 
 const HEAD = "abcdef1234567890";
 const URL = "https://github.com/octo/repo/pull/7";
@@ -536,7 +536,7 @@ test("the reference briefs fill completely from what launch knows", () => {
 });
 
 test("the script runs when it is started through a symlinked folder", () => {
-  const dir = mkdtempSync(join(tmpdir(), "herdr-pr-flow-"));
+  const dir = mkdtempSync(join(tmpdir(), "herdr-orchestrator-"));
   try {
     symlinkSync(SKILL, join(dir, "skill"));
     for (const runtime of ["bun", "node"]) {

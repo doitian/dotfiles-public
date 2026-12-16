@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Deterministic steps of the herdr-pr-flow skill: make a work item's worktree, launch its agents in hc, read its PR's
+// Deterministic steps of the herdr-orchestrator skill: make a work item's worktree, launch its agents in hc, read its PR's
 // state, squash merge it, and clean it all up. The judgment between those steps is in ../SKILL.md.
 
 import { spawnSync } from 'node:child_process';
@@ -251,8 +251,8 @@ function cmdLaunch(opts, repo) {
   const hcArgs = ['run', '--bg', '--json', '--name', name, '--cwd', state.worktree,
     '--label', `flow.item=${state.slug}`, '--label', `flow.role=${role}`];
   if (state.space) hcArgs.push('--label', `herdr.space=${state.space}`);
-  // The worker holds the work: it keeps running if this orchestrator's session ends.
-  if (role === 'worker') hcArgs.push('--outlive-parent');
+  // The worker holds the work and the reviewer its context: both keep running if this orchestrator's session ends.
+  hcArgs.push('--outlive-parent');
   const out = json(['hc', ...hcArgs, '--', ...argv], { timeout: 120 });
   state.terminals[role] = out.address ?? name;
   state[`${role}Agent`] = opts.template ? { template: opts.template } : { agent: opts.agent, model: opts.model ?? null };

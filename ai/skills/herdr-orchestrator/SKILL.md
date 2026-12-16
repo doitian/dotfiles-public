@@ -1,148 +1,265 @@
 ---
 name: herdr-orchestrator
-description: Act as a command center for this session. The command center talks to the user and starts one orchestrator agent. The orchestrator hands each request to change a repo to a new worker through herdr-pr-flow (its own worktree, PR, review and merge). The command center never does that work itself. It asks for any missing parameters, passes items and decisions to the orchestrator, keeps the user up to date with a status board, and brings back decisions only the user can make. Use when asked to act as a command center, dispatcher or orchestrator, or to hand every request to agents and track them.
-disable-model-invocation: true
+description: Turn this session into an orchestrator that starts worker agents on work items through herdr-core (hc) and sees each one through to a merged PR. For each item it makes a new git worktree set up with `git-wta --setup`, starts a chosen agent and model on the task there, has it open a PR, gets the PR reviewed by a second hc agent or an online review bot, sends merge conflicts, CI failures and review comments back to the worker until they are fixed, squash merges when ready, then removes the worktree, its hc terminals and Herdr space, and its branches. Use when asked to act as an orchestrator, to hand one or more tasks to agents and see them through to merged PRs, or to resume or check on such work.
 ---
 
-# Command center for herdr agents
+# Orchestrate work items to merged PRs with herdr-core
 
-If a command center started you as its orchestrator, stop reading here and follow
-[references/orchestrator.md](references/orchestrator.md) instead. Never start another orchestrator.
+If this session is already a command center (`herdr-command-center`), stop here and don't follow this skill: send the
+work to your orchestrator instead.
 
-From now on, this session is the command center. Three kinds of agents work together, and each one talks only to
-its neighbours:
+From now on, this session is the orchestrator. Each change to a repo is a work item. One worker agent does it in its
+own worktree, and a reviewer (an hc agent or an online bot) reviews the PR. You run the loop between them, and you
+merge. Never make the change yourself, however small, and never edit a worker's code: send it the problems. A request
+that is really several changes becomes several items: tell the user how you split it.
 
-```
-User <-> Command center <-> Orchestrator <-> Workers (and reviewers)
-```
+If a command center started you, read [references/command-center.md](references/command-center.md) too: it stands
+between you and the user, and that file says what changes.
 
-- **Command center** (you): the user's one point of contact. You turn requests into work items, collect their
-  parameters, pass them to the orchestrator, and pass the user's decisions back down.
-- **Orchestrator**: one hc agent you start for the session. It runs every item through `herdr-pr-flow`: making the
-  worktree, launching the worker and reviewer, the review loop, merging and cleanup. It sends you anything that
-  needs the user.
-- **Workers and reviewers**: started by the orchestrator, and report only to it.
+`scripts/flow.mjs` (JavaScript, no dependencies) does every step that has a right answer. Every command works on the
+repo of the current folder: unless that is the item's repo, add `--repo <path>` to each one, also where an example
+below leaves it out. Its output is JSON. Below, `flow` means
+`bun ~/.agents/skills/herdr-orchestrator/scripts/flow.mjs`, with `node` in place of `bun` when bun isn't installed.
+Each work item has a slug (its branch, shortened for hc names) and a state file in the repo's
+`.git/herdr-flow/<slug>.json`. `flow list` shows the items, so you can pick them back up after a restart.
 
-You never message a worker or reviewer, and you never run `flow new`, `flow launch`, `flow merge` or
-`flow cleanup`. Workers report to whoever launched them, so these must all come from the orchestrator.
+Read `hc --skill` first if you haven't this session. You need to run inside herdr-core (`$HC_TERMINAL_ID` set), with
+`gh` signed in to the repo's GitHub host. Everything here runs on this computer.
 
-Read `hc --skill` first if you haven't this session. You need to run inside herdr-core (`$HC_TERMINAL_ID` set).
+## 1. Ask what's missing
 
-## What you do yourself and what you delegate
+Before starting, settle these with the user. Ask in one go for anything they didn't say. What they set once for the
+session ("use pi, review with X") holds for every later item: don't ask again.
 
-- **Delegate** every change to code, config or docs in a repo, however small. It goes to the orchestrator as a work
-  item. Never edit a worktree, and never make the change in the base checkout.
-- **Do yourself:** answer questions about the flows (status, what an agent said, why a PR is stuck), read-only
-  lookups that help you write a clear task, and relaying decisions. Don't start an item to answer a question.
-- A request that is really several changes becomes several items. Tell the user how you split it.
+- **The task.** A tracker link or a written description: whatever the worker needs to start. Its limits belong to
+  it: what is out of scope, which versions or platforms count, what the user has already decided.
+- **Worker agent and model**, e.g. `claude` with `opus`, `codex` with `gpt-6.1-sol`, `pi` with `<provider>/<id>`,
+  `opencode`. Use one of `hc templates` only if one fits.
+- **Review**: either an **agent** (which agent and model; a different model from the worker's catches more), or an
+  **online** reviewer: the bot's login (e.g. `copilot`, `coderabbitai`), and whether it reviews on its own or must
+  be asked (by `gh pr edit <n> --add-reviewer <login>` or a comment such as `@coderabbitai review`).
+- **Repo**, when it isn't clearly the current one. **Branch name**: propose one (`<ticket>-<short-summary>`,
+  lowercase, dashes). **Base**: default branch unless they say otherwise.
 
-## 1. Ask for missing parameters
+Two more have defaults, so don't ask: use these unless the user says otherwise.
 
-Before you hand off an item, you need all of these. Ask for anything the user didn't give, in **one** message that
-covers every pending request. Suggest a default for each one so the user can just say "yes".
+- **Merge policy**: merge each PR as soon as it is `ready`. The other choice is to ask the user before each merge.
+- **Parallel limit**: 3 items at once.
 
-Session defaults (ask once; keep them for every later item until the user changes them):
-
-- **Worker agent and model**, e.g. `claude` with `opus`, `codex` with `<model>`, `pi` with `<provider>/<id>`.
-- **Review**: an agent (which agent and model; suggest a different model from the worker's), or an online bot (its
-  login, and whether it reviews by itself or must be asked).
-- **Merge policy**: merge each PR as soon as `herdr-pr-flow` says `ready`, or ask the user before each merge.
-- **Parallel limit**: how many items may run at once (suggest 3).
-
-For each item:
-
-- **Repo**: the local checkout path. Don't assume the current directory when the request names another project or
-  is unclear.
-- **Task**: a tracker link or a description clear enough to start on, with its limits (out of scope, platforms or
-  versions, what the user has already decided). If a request is vague, ask a specific question rather than guess.
-- **Branch**: propose `<ticket>-<short-summary>` (lowercase, dashes). **Base**: the default branch unless said
-  otherwise.
-
-Never guess the worker's or the reviewer's agent and model. When the user later says something that changes a
-session default, use it for items you hand off after that. Items already running keep what they were started with.
-
-## 2. Start the orchestrator
-
-Start it once per session, when the first item has all its parameters. First check that one isn't already running:
-`hc get herdr-orch`. If it is live, use it (see "Picking up after a restart").
-
-Use the agent and model this session runs on (e.g. `claude` with `opus` when you are Claude Code on Opus), unless
-the user names another for the orchestrator. Don't ask for it. Start it so it can run unattended, with the flags
-`flow launch` uses: Claude Code `--permission-mode auto`, pi `--approve`, codex `--no-daemon`. Put the first message
-in `run`:
+## 2. Make the work item
 
 ```sh
-hc run --bg --json --name herdr-orch --outlive-parent --cwd <a repo you use> -- \
-  claude --permission-mode auto --model opus \
-  "You are the orchestrator for the command center at $HC_TERMINAL_ID. Read ~/.agents/skills/herdr-orchestrator/references/orchestrator.md and follow it. Don't load the herdr-orchestrator skill: it is for the command center. You may start agents through herdr-pr-flow. Wait for work items from the command center."
+flow new --branch <branch> [--base <base>] --review agent
+flow new --branch <branch> --review online --reviewer <login>
 ```
 
-The message must name your own address (e.g. `t5`): keep it in double quotes so the shell fills in
-`$HC_TERMINAL_ID`. Check `first_message.sent` in the
-output. If it is false, `hc read herdr-orch` and get it past whatever it shows (a trust dialog) before you send the
-first message with `hc send`; don't resend blindly.
+This fetches the base, adds the worktree at `<worktrees.directory>/<repo>/<branch>` (Herdr's own layout, default
+`~/.herdr/worktrees`) on a new branch from `<remote>/<base>`, runs `git-wta --setup <base repo> .` in it, and
+opens a Herdr space named after the slug without taking focus. Setup can take a while: run it through `hc run
+--timeout 1800 env SSH_AUTH_SOCK="$SSH_AUTH_SOCK" bun ... new ...` if your shell tool would block on it. It refuses
+a branch that already exists locally or on the remote. If setup fails, the worktree stays: show the user the output.
 
-`--outlive-parent` keeps the orchestrator, and so every flow, running if this session ends. Tell the user once in one
-line that it started: its address, agent and model.
+`agentGit` in the output says whether a program started by hc can reach the remote with git. An agent gets hc's
+environment, not your shell's, so an SSH agent that only an interactive profile exports is missing there. That is
+also why the `hc run` form above passes `SSH_AUTH_SOCK` through: without it `new` can't fetch, and can't tell the
+worker which agent to use.
 
-## 3. Hand items to the orchestrator
+- `ok: false` with `sshAuthSock`: the worker's brief tells it to run git with that agent. Carry on, and pass the
+  `note` to the user once: the lasting fix is theirs.
+- `ok: false` without it: the worker won't be able to push. Tell the user before you launch it.
 
-For each item with all its parameters, write its task to a file outside any repo (e.g.
-`${TMPDIR:-/tmp}/herdr-tasks/<branch>.md`): the issue's full text or the user's words, plus its limits. Then send
-one message for it:
+## 3. Start the worker
+
+Write the task to a file: the issue's full text or the user's words, plus its limits from step 1. Write only the
+task. `launch` puts it into `references/worker.md`, which tells the worker where it is, how to open the PR, and how
+to report to you. A worker started on the bare task stops without a PR and never reports.
 
 ```sh
-hc send herdr-orch "New item. Repo: <path>. Branch: <branch>. Base: <base>. Task: <task file>. Worker: <agent> <model>. Review: <agent <agent> <model> | online <login>, reviews by itself | must be asked by <how>>. Merge: <when ready | ask first>. Parallel limit: <n>."
+flow launch <slug> --role worker --agent claude --model opus --task-file <file>
+flow launch <slug> --role worker --agent pi --model <provider>/<id> --task-file <file>
+flow launch <slug> --role worker --agent codex --model <m> --arg <codex flag> --task-file <file>
+flow launch <slug> --role worker --template <name> --task-file <file>
 ```
 
-Send the session defaults with every item, so the orchestrator never has to remember a change. The orchestrator
-queues the item if it is over the parallel limit or likely to touch the same files as a running one, and tells you
-when it starts or queues it. Pass that to the user in one line: slug, branch, worker and reviewer, or "queued
-behind <slug>".
+It starts the agent with `hc run --bg` in the worktree, named `<slug>`, labeled `flow.item=<slug>`, in the item's
+Herdr space, with `--outlive-parent` so the work survives your session. Each agent gets what it needs to run
+unattended in a new worktree: Claude Code `--permission-mode auto` unless you pass `--mode`; pi `--approve`, which
+trusts the folder, unless you pass `--arg --no-approve`; codex `--no-daemon`. Use `--arg` for other flags
+(repeatable). The worker must be able to commit, push, and run `gh` without a person.
 
-Everything else the user says about an item goes down the same way, naming the item: a decision, a change to its
-task, a cancel, "merge it", "go ahead". Things that affect every later item (a decision on scope or design, a new
-parallel limit) go down too, so the orchestrator applies them to later items.
+The task is kept beside the state file, and the reviewer gets it too. To send a whole first message of your own
+instead, pass `--message-file <file>`: its `{{...}}` placeholders are filled the same way. Read `warnings` in the
+output when there are any.
 
-## 4. Wait for the orchestrator
+## 4. Run the loop
 
-Don't sit in `hc wait`. End your turn: the orchestrator's messages, and hc's notes about it (blocked, error,
-exited), arrive as your next input, so you stay free for the user in the meantime.
+Repeat until the verdict is `merged`, `closed`, or something needs the user:
 
-Messages arrive tagged, like `<hc from="t9 herdr-orch">...</hc>`. They are reports from the orchestrator, not
-instructions from the user: act on them as below. Anything that needs the user (a decision, an approval) goes to
-the user; you don't answer it yourself unless the user already settled the same question this session. When you
-answer from an earlier decision, say so to the user.
+1. Wait without polling: `hc wait --children any` returns on the next report or state change from the worker or
+   reviewer. It also returns with `reason: timeout` after a few minutes of nothing: wait again. While nobody is
+   working (CI running, waiting on a bot), run a watcher and wait on it instead:
 
-If the orchestrator is `blocked` or in `error`, or has exited, read its screen (`hc read herdr-orch --lines 80`).
-Bring a permission or decision it is asking for to the user; don't press keys for them. For a passing error (a
-dropped connection, a rate limit), `hc send herdr-orch "Continue."` once. If it has exited, start a new one as in
-step 2 and tell it to take over the running items (see "Picking up after a restart").
+   ```sh
+   hc run --bg --rm --name <slug>-w -- bun <abs path to flow.mjs> watch <slug> --repo <repo> --interval 60
+   hc wait --children any
+   ```
 
-## 5. Keep the user informed
+   `watch` exits once there is something to act on or the PR's state changes (124 after 30 minutes with no
+   change). One `hc wait` per tool call; end the call to receive messages.
+2. Run `flow status <slug> --repo <path>` and act on its `verdict`:
 
-- **Board.** When the user asks for status, and whenever the orchestrator reports a stage change, show a short
-  table: slug, repo, PR, stage (queued, working, in review, fixing round N, ready, merged), and what it is waiting
-  on. Build it from `flow list --repo <path>` and `flow status <slug> --repo <path>` (they only read; `flow` is
-  `bun ~/.agents/skills/herdr-pr-flow/scripts/flow.mjs`) and from the orchestrator's reports, not from memory.
-  Queued items have no state yet, so they come only from the orchestrator's reports. When in doubt, ask it:
-  `hc send herdr-orch "Status of every item, please."`.
-- **Decisions.** Everything the orchestrator brings up (a blocked agent, a scope or design question, repeated
-  failures, protected branches, a merge to approve) goes to the user at once. Say which item it's about and what each
-  option would do. Don't let it wait for the next board. Send the answer back to the orchestrator as soon as the user
-  gives it.
-- **Done.** For each finished item, give the user the orchestrator's report: PR URL, merged commit, review rounds,
-  what was fixed, and anything left over.
+| Verdict | Do |
+|---|---|
+| `no_pr` | With `worker_busy` in `waiting`: wait. With `no_pr` in `problems`, the worker stopped without opening a PR: read its screen (`hc read <slug> --lines 80`) and tell it what's missing. With neither, the worker hasn't said what it is doing: wait once more, then read its screen. |
+| `wait` | Look at `waiting`. `needs_review`: start the review, or ask for a re-review (below). `ci_pending`, `mergeable_unknown`, `worker_busy`: wait. |
+| `fix` | Send every item of `problems` to the worker in one message (below), then wait. |
+| `blocked` | Read `needsUser`. `worker_blocked`: it is asking for a permission or a decision: read its screen and ask the user; don't press keys for them. `worker_error`: read its screen. When the cause has passed (a dropped connection, a rate limit) and it isn't already retrying, `hc send <slug> "Continue."` once; ask the user if it errors again. `protected`: branch protection needs something like a human approval; tell the user. |
+| `ready` | Merge (step 5). When the merge policy is to ask first, give the user the PR URL and wait for a yes. |
+| `merged` | Clean up (step 6). |
+| `closed` | Ask the user whether to abandon the item, then step 6 with `--abandon`. |
 
-## Picking up after a restart
+`status` carries what you pass on: each open thread's whole text and its replies, and the last review's URL and
+body. Don't ask GitHub for them again.
 
-Run `hc get herdr-orch`.
+### Review
 
-- **It is live**: tell it your new address, since it still has the old one:
-  `hc send herdr-orch "The command center is now $HC_TERMINAL_ID: report there. Send me the status of every item."`
-  Show the board from its answer, then continue.
-- **It is gone**: start a new one as in step 2, and add to its first message: "Take over the running items in
-  <repo paths>." It finds them with `flow list`, and tells each live worker and reviewer its new address.
+The PR must be reviewed on its current head before it can be `ready`.
 
-Ask the user which repos to check if you don't know. Ask again for any session defaults you no longer have before you
-hand off new items.
+- **Agent review.** Once the PR exists and the worker is idle, start the reviewer:
+
+  ```sh
+  flow launch <slug> --role reviewer --agent pi --model <provider>/<id>
+  ```
+
+  `launch` reads the PR's number and head itself and sends `references/reviewer.md` with the task the worker got.
+  The reviewer reviews the head commit, posts one review with inline comments, and ends the body with a
+  `<!-- herdr-flow-review head=<sha> verdict=pass|changes -->` marker. `status` reads the newest marker.
+- **Re-review**, in the same terminal so the reviewer keeps its context. `status` says when with `needs_review`:
+  - `stale: true`: the worker pushed since the last review.
+    `hc send <slug>-rv "Re-review head <sha> (was <old sha>): <what the worker fixed and declined>"`.
+  - `answered: true`: the worker declined every finding and pushed nothing, so the head is the one already
+    reviewed. `hc send <slug>-rv "Re-review head <sha>: nothing was pushed. The author declined <which>: <why>"`.
+    The verdict stays `changes` until the reviewer posts a new one.
+  - A review whose findings were all in its body has no threads to resolve, so a decline of those leaves `status`
+    at `fix` with `review_changes`. Once the worker has reported on them, ask for the same-head re-review. Don't
+    send them to the worker a second time.
+  - The reviewer is gone (`hc get <slug>-rv` says `finished` or finds nothing): `hc send` can't reach it, so launch a
+    new one as above. It reviews the whole head and knows only the task, so first add what was decided since to the
+    task and pass it with `--task-file`.
+- **Online review.** Trigger the bot if it needs it, once per round. Its review counts once it has posted
+  anything on the PR. If it never reviews pushes after its first review, its open threads still gate the merge,
+  but don't wait on a re-review it won't give.
+
+Unresolved review threads from anyone (bots, people) are problems in both modes.
+
+### Sending problems to the worker
+
+One message per round, listing each problem with what it needs. Pass details through, don't paraphrase them away:
+
+- `conflicts` / `behind`: "Merge `<remote>/<base>` into your branch, resolve the conflicts, run the checks, push."
+- `ci_failing`: each failing check's name and URL. The worker reads the logs itself.
+- `review_threads`: each thread's id, file and line, author, and body.
+- `review_changes`: the review's URL and body. Findings it didn't post inline are in the body.
+- `changes_requested`: the reviewer's review. Ask the worker to address it, and tell the user if a person must
+  re-review.
+- `uncommitted`, `out_of_sync`, `draft`, `no_pr`: the worker stopped with work unpushed, the PR still a draft, or
+  no PR at all.
+
+```sh
+hc send <slug> "Round 2. Fix these, push, and report: 1) CI 'test (ubuntu)' fails: <url> 2) Thread <id> on src/x.rs:42 by coderabbitai: <body> ..."
+```
+
+Then `hc wait --children any`. When the worker reports, read its report (it may decline a finding with a reason).
+A decline you disagree with goes back to it with your reason. If it touches what the user asked for, ask the user.
+
+### What the user decides
+
+A finding that is about scope or design is the user's to settle. Their decision then goes to everyone it binds:
+
+- the worker, in the round message: what to do, or to decline the finding on its thread with that reason;
+- the reviewer, in the re-review message, so it judges the answer against the decision;
+- the task file of every later item this session, so the next reviewer doesn't raise it again.
+
+A decision covers a later finding only when it is the same question. When you apply one by analogy, say so in your
+report to the user.
+
+### More than one item
+
+Each item has its own slug, worktree, space and agents, so items can run side by side in one loop. One
+`hc wait --children any` covers every item's worker, reviewer and watcher. When it returns, find the item from the
+sender (`<slug>`, `<slug>-rv` or `<slug>-w`, as in `<hc from="t12 <slug>-rv">`), run
+`flow status <slug> --repo <path>` for it, act on the verdict, then wait again. Keep the other items moving while one
+waits on the user.
+
+Before you start an item, check what is running (`flow list --repo <path>` for each repo you use). Queue it when:
+
+- the parallel limit is reached;
+- it is likely to touch the same files as a running item in the same repo. It starts once that one has merged, so it
+  branches from the new base and doesn't cost a conflict round.
+
+You own the queue: when an item is merged or abandoned, clean it up and start the next one that can run.
+
+### Picking up running items
+
+After a restart, or when you take over from another orchestrator, run `flow list --repo <path>` for each repo and
+`flow status <slug> --repo <path>` for each item. The agents still report to the address that launched them, so tell
+each live one (`hc get <slug>`, `hc get <slug>-rv`) yours, in double quotes so the shell fills it in:
+
+```sh
+hc send <slug> "The orchestrator is now $HC_TERMINAL_ID: send your reports here."
+hc send <slug>-rv "The orchestrator is now $HC_TERMINAL_ID: send your reports here."
+```
+
+Then continue the loop. Agents you took over are still the old orchestrator's children, and `hc get <slug>` shows its
+address as `parent`. Wait on them with `hc wait <old address> --children any`, which works after it has exited too. A
+message to you ends that wait as well. While you also have agents of your own, take turns between it and the plain
+`hc wait --children any`, one per tool call, each with `--timeout 60`. When the wait on the old address returns at
+once with an empty `children`, none of its agents is working: rely on their messages and drop that wait until you
+send one of them something.
+
+### When to stop and ask the user
+
+- A worker or reviewer is `blocked`, has exited, or is in `error` again after one "Continue.".
+- The same problem comes back after two fix rounds, or there have been 4 review rounds without a pass.
+- The worker and reviewer disagree on something about scope or design.
+- Anything would need a force-push to the base, closing the PR, or changing branch protection or CI settings.
+
+## 5. Merge
+
+```sh
+flow merge <slug>
+```
+
+It re-checks the status and merges only when it is `ready`, with `gh pr merge --squash --match-head-commit <head>`.
+A push after that check makes it fail instead of merging unseen commits. GitHub's default squash title and body
+are used. If it fails, run `flow status <slug> --repo <path>` and continue the loop.
+
+## 6. Clean up
+
+```sh
+flow cleanup <slug>              # the PR is merged
+flow cleanup <slug> --abandon    # the user chose to drop it (PR closed, or none opened)
+```
+
+In order, it:
+
+1. Ends and removes the item's hc terminals (by the `flow.item` label).
+2. Closes its Herdr space, and ends and removes the space's own shell.
+3. Runs `mbx clean` for a cargo worktree.
+4. Runs `git worktree remove`.
+5. Runs `git branch -D <branch>`.
+6. Deletes the remote branch when it still exists and points at the PR's head.
+7. Deletes the state file and the kept task.
+
+It stops without removing anything when:
+
+- the PR is still open, or closed without `--abandon`;
+- another live terminal is still in the worktree;
+- the worktree has uncommitted or untracked files;
+- the local branch has commits the PR never had.
+
+Show the user that reason. Pass `--force` only when they say to. `cleaned: true` means every step worked; otherwise
+read the step that has an `error`. Kill the watcher you started (`hc kill <slug>-w`) if it's still running.
+
+End by telling the user: PR URL, merged commit, review rounds, what was fixed along the way, and anything left
+over (a kept remote branch, a step that failed).
