@@ -627,6 +627,21 @@ function cmdMerge(opts, repo) {
 
 // ---------------------------------------------------------------- cleanup
 
+// Null when the remote has no such branch. A lookup that failed is not that: the branch may still be there.
+export function deleteRemoteBranch(git, { remote, branch, prHead, force }) {
+  const found = git('ls-remote', '--heads', remote, branch);
+  if (found.code !== 0) {
+    const why = (found.stderr || found.stdout).trim() || `exit ${found.code}`;
+    return { what: `look up ${remote}/${branch}`, result: { code: found.code, stdout: '', stderr: `can't tell whether it still exists: ${why}` } };
+  }
+  const sha = found.stdout.trim().split(/\s+/)[0];
+  if (!sha) return null;
+  if (prHead && sha !== prHead && !force) {
+    return { what: `kept ${remote}/${branch}`, result: { code: 1, stdout: '', stderr: "it has commits after the PR head; delete it by hand if they don't matter" } };
+  }
+  return { what: `git push ${remote} --delete ${branch}`, result: git('push', remote, '--delete', branch) };
+}
+
 function cmdCleanup(opts, repo) {
   const { file, state } = loadState(repo, opts.slug);
   const steps = [];
@@ -696,12 +711,8 @@ function cmdCleanup(opts, repo) {
 
   if (branchSha) step(`git branch -D ${state.branch}`, git('branch', '-D', state.branch));
 
-  const remoteSha = git('ls-remote', '--heads', state.remote, state.branch).stdout.trim().split(/\s+/)[0];
-  if (remoteSha) {
-    const safe = !pr || remoteSha === pr.headRefOid || opts.force;
-    if (safe) step(`git push ${state.remote} --delete ${state.branch}`, git('push', state.remote, '--delete', state.branch));
-    else steps.push({ what: `kept ${state.remote}/${state.branch}`, ok: false, error: `it has commits after the PR head; delete it by hand if they don't matter` });
-  }
+  const remote = deleteRemoteBranch(git, { remote: state.remote, branch: state.branch, prHead: pr?.headRefOid, force: opts.force });
+  if (remote) step(remote.what, remote.result);
 
   rmSync(file, { force: true });
   rmSync(file.replace(/\.json$/, '.task.md'), { force: true });

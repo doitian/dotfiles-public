@@ -348,10 +348,9 @@ It stops without removing anything when:
 Show the user that reason. Pass `--force` only when they say to. `cleaned: true` means every step worked; otherwise
 read the step that has an `error`. Kill the watcher you started (`hc kill <slug>-w`) if it's still running.
 
-One gap: when git can't reach the remote, deleting the remote branch is skipped without an error, even with
-`cleaned: true`. If `steps` has no `git push ... --delete`, check with
-`gh api repos/<owner>/<repo>/git/ref/heads/<branch>`: a 404 means the branch is gone. Report one that is still there as
-left over.
+When the failed step is `look up <remote>/<branch>`, git couldn't reach the remote and the branch may still be there.
+The state file is gone by then, so check with `gh api repos/<owner>/<repo>/git/ref/heads/<branch>` instead of running
+cleanup again: a 404 means the branch is gone. Report one that is still there as left over.
 
 Before you report, compare the merged diff with the task's limits. End by telling the user: PR URL, merged commit,
 review rounds, what was fixed along the way, what was verified and what wasn't (e.g. "tests pass; the UI was never rendered"),

@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { agentArgv, buildMessage, classifyCheck, evaluate, launchTerminals, nameSpace, reviewData, statusOf } from "../ai/skills/herdr-orchestrator/scripts/flow.mjs";
+import { agentArgv, buildMessage, classifyCheck, deleteRemoteBranch, evaluate, launchTerminals, nameSpace, reviewData, statusOf } from "../ai/skills/herdr-orchestrator/scripts/flow.mjs";
 
 const SKILL = join(import.meta.dir, "../ai/skills/herdr-orchestrator");
 
@@ -573,6 +573,40 @@ test("nameSpace waits for the space to show up and reports any other failure at 
   const closed = answers({ code: 1, stdout: "", stderr: "Herdr isn't open" });
   expect(nameSpace("sp1", "item", { exec: closed.exec, delay: 1 })).toBe("Herdr isn't open");
   expect(closed.calls).toHaveLength(1);
+});
+
+test("deleteRemoteBranch reports a failed lookup instead of taking the branch as gone", () => {
+  const target = { remote: "origin", branch: "feat/thing", prHead: HEAD };
+  const gitWith = (lookup) => {
+    const calls = [];
+    return { calls, git: (...args) => (calls.push(args), args[0] === "ls-remote" ? lookup : { code: 0, stdout: "", stderr: "" }) };
+  };
+  const at = (sha) => ({ code: 0, stdout: `${sha}\trefs/heads/feat/thing\n`, stderr: "" });
+  const push = ["push", "origin", "--delete", "feat/thing"];
+
+  const unreachable = gitWith({ code: 128, stdout: "", stderr: "Permission denied (publickey)." });
+  const failed = deleteRemoteBranch(unreachable.git, target);
+  expect(failed.result.code).not.toBe(0);
+  expect(failed.result.stderr).toContain("Permission denied (publickey).");
+  expect(unreachable.calls).toHaveLength(1);
+
+  expect(deleteRemoteBranch(gitWith({ code: 0, stdout: "", stderr: "" }).git, target)).toBeNull();
+
+  const merged = gitWith(at(HEAD));
+  expect(deleteRemoteBranch(merged.git, target).result.code).toBe(0);
+  expect(merged.calls.at(-1)).toEqual(push);
+
+  const ahead = gitWith(at("fedcba0987654321"));
+  expect(deleteRemoteBranch(ahead.git, target)).toMatchObject({ what: "kept origin/feat/thing", result: { code: 1 } });
+  expect(ahead.calls).toHaveLength(1);
+
+  const forced = gitWith(at("fedcba0987654321"));
+  deleteRemoteBranch(forced.git, { ...target, force: true });
+  expect(forced.calls.at(-1)).toEqual(push);
+
+  const noPr = gitWith(at(HEAD));
+  deleteRemoteBranch(noPr.git, { ...target, prHead: undefined });
+  expect(noPr.calls.at(-1)).toEqual(push);
 });
 
 test("the script runs when it is started through a symlinked folder", () => {
