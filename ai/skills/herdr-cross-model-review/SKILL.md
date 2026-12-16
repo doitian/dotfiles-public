@@ -92,9 +92,13 @@ hc run --bg --name xreview --cwd "$PWD" -- <command from the table> "$MSG"
 | `grok` | `grok --no-subagents --permission-mode auto -m <m> --effort <e>` |
 | `pi` | `pi --approve -xt edit --model <provider>/<id> --thinking <e>` |
 | `opencode` | `opencode mini --standalone --model <provider>/<id> --prompt` |
-| `codex` | `codex --no-daemon`, plus the model and effort flags from `codex --help` |
+| `codex` | `codex --no-daemon --approve-for-me -m <m> -c model_reasoning_effort=<e>` |
 
 `opencode mini` has no effort flag: if an effort is set, say in that line that it isn't applied.
+
+Codex's sandbox blocks `hc`. The brief tells the reviewer to request approval for its `hc send`, and `--approve-for-me`
+has that request reviewed automatically. Don't open the sandbox to hc's folder or socket instead: through them the
+reviewer could run anything outside the sandbox.
 
 For any other agent, find the same things in its `--help`: an interactive session with a first message, the model, the
 effort, and a mode that runs shell commands without asking. Never use a one-shot print mode. `cursor` and `composer`
@@ -111,16 +115,18 @@ Don't edit files in this folder while the reviewer works, or it reviews a moving
 hc wait <t> --timeout 100
 ```
 
-One wait per tool call. A timeout is a check-in, and a deep review can take 20 minutes. The review is finished only
-when the reviewer's message has arrived and `findings.json` exists. `idle` alone doesn't mean finished: an agent is
-also idle while it starts up.
+One wait per tool call. A timeout is a check-in, and a deep review can take 20 minutes. The review is finished
+when `findings.json` exists and the reviewer has sent its message or stopped working: a message that failed to send
+doesn't undo the review. `idle` alone doesn't mean finished: an agent is also idle while it starts up.
 
 `opencode` reports no status to hc, and its message comes without the `<hc from=...>` tag. At each timeout, run
-`hc read --lines 0 <t>` to see whether it is working or stuck on a question.
+`hc read --lines 0 <t>` to see whether it is working or stuck on a question. Do the same for `codex` when `hc get <t>`
+shows no status: it is probably asking whether to trust the folder.
 
 - **`blocked`**: run `hc read --lines 0 <t>`. If it asks whether to trust the folder, ask the user, then accept with
-  `hc keys <t> down enter` (claude) or `hc keys <t> y` (grok). The first message is still queued behind that prompt,
-  so wait again and don't resend it. For any other permission or question, show the user.
+  `hc keys <t> down enter` (claude), `hc keys <t> y` (grok) or `hc keys <t> enter` (codex). The first
+  message is still queued behind that prompt, so wait again and don't resend it. For any other permission or question,
+  show the user.
 - **Stopped without `findings.json`**: read its screen, then send it one message asking for the file.
 - **`error`, exited, or stopped again without the file**: tell the user what its screen says. Offer to retry the same
   agent or to choose another, and let them decide. Never report a failed review as "no issues found".
