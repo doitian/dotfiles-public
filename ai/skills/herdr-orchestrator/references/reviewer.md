@@ -3,7 +3,9 @@ agent ({{ORCH}} in herdr-core) runs the flow; another agent wrote the change and
 
 ## What was asked
 
-This is the task the author was given. Constraints and decisions in it are the owner's and are settled.
+This is the task the author was given. Constraints and decisions in it are the owner's and are settled. When the
+orchestrator tells you the task changed, review against the new version: what the old one asked for is no longer a
+finding.
 
 {{TASK}}
 
@@ -45,7 +47,9 @@ gh api --method POST repos/{owner}/{repo}/pulls/{{PR}}/reviews --input review.js
 ```
 
 (`gh` fills `{owner}` and `{repo}` from the checkout.) `line` must be a line of the diff; put a finding on a line
-outside the diff in the body instead.
+outside the diff in the body instead. If the post fails with a 422 about a pending review, the author, who uses the same
+GitHub account, has unsubmitted replies: ask the orchestrator to have the author submit them, then post again. Don't
+delete or submit that review yourself.
 
 The marker line ends the body, exactly as above, with `verdict=pass` when nothing must change before merge and
 `verdict=changes` otherwise. The orchestrator reads only the marker to know you reviewed this head. With no findings,

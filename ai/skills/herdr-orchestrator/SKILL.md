@@ -88,6 +88,10 @@ worker which agent to use.
   `note` to the user once: the lasting fix is theirs.
 - `ok: false` without it: the worker won't be able to push. Tell the user before you launch it.
 
+When `new` itself can't fetch over SSH but `gh` works (a rejected key), tell the user: fixing the key is theirs. If they
+agree to go over HTTPS until then, set these for every `flow` command, and put them in the worker's task for its git
+commands: `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=url.https://github.com/.insteadOf GIT_CONFIG_VALUE_0=git@github.com:`.
+
 ## 3. Start the worker
 
 Write the task to a file: the issue's full text or the user's words, plus its limits from step 1. Write only the
@@ -138,6 +142,11 @@ Repeat until the verdict is `merged`, `closed`, or something needs the user:
 
    `watch` exits once there is something to act on or the PR's state changes (124 after 30 minutes with no
    change). One `hc wait` per tool call; end the call to receive messages.
+
+   When `ci_pending` doesn't clear, look at the job (`gh run view <run-id> --json jobs`). One that is still
+   `in_progress` though every step succeeded minutes ago is stuck on GitHub's side: rerun it once with
+   `gh run rerun <run-id> --job <databaseId>`. If it sticks again or can't be rerun, give the user
+   the evidence and ask: `flow merge` won't merge past it.
 2. Run `flow status <slug> --repo <path>` and act on its `verdict`:
 
 | Verdict | Do |
@@ -216,15 +225,26 @@ A decline you disagree with goes back to it with your reason. If it touches what
 
 ### What the user decides
 
-A finding that is about scope or design is the user's to settle. Their decision then goes to everyone it binds:
+A finding that is about scope or design is the user's to settle. Their decision, also one they typed straight into a
+worker's terminal, then goes to everyone it binds:
 
 - the worker, unless it already got the answer directly: what to do, or to decline the finding on its thread with
   that reason;
 - the reviewer, in the re-review message, so it judges the answer against the decision;
+- the item's kept task, when the decision changes it: overwrite `.git/herdr-flow/<slug>.task.md` in the item's repo, so
+  a reviewer launched later gets the new text. One already running still has the old text: tell it what changed;
 - the task file of every later item this session, so the next reviewer doesn't raise it again.
+
+A finding against a rule that was since replaced is declined on its thread with that reason. Don't have the worker
+satisfy it.
 
 A decision covers a later finding only when it is the same question. When you apply one by analogy, say so in your
 report to the user.
+
+When a worker departs from the agreed design on its own, tell it to stop and leave the branch as it is, and ask where
+the change came from: the exact message, with sender and time, or its own inference. The user may have typed it into
+the worker's terminal, so don't have it undone before the user rules. If it has to go, the worker reverts it with new
+commits.
 
 ### More than one item
 
@@ -265,7 +285,8 @@ send one of them something.
 ### When to stop and ask the user
 
 - A worker or reviewer is `blocked`, has exited, or is in `error` again after one "Continue.".
-- The same problem comes back after two fix rounds, or there have been 4 review rounds without a pass.
+- The same problem comes back after two fix rounds, or there have been 4 review rounds without a pass. Say whether you
+  think it needs a different approach: a finding raised again on the same thread usually does, not one more patch.
 - The worker and reviewer disagree on something about scope or design.
 - Anything would need a force-push to the base, closing the PR, or changing branch protection or CI settings.
 
@@ -277,7 +298,9 @@ flow merge <slug>
 
 It re-checks the status and merges only when it is `ready`, with `gh pr merge --squash --match-head-commit <head>`.
 A push after that check makes it fail instead of merging unseen commits. GitHub's default squash title and body
-are used. If it fails, run `flow status <slug> --repo <path>` and continue the loop.
+are used, so when the design changed after the PR was opened, first have the worker make the PR's title and body
+describe what ships: the history on the base can't be corrected later. If the merge fails, run
+`flow status <slug> --repo <path>` and continue the loop.
 
 ### Keeping the base branch current
 
@@ -325,5 +348,12 @@ It stops without removing anything when:
 Show the user that reason. Pass `--force` only when they say to. `cleaned: true` means every step worked; otherwise
 read the step that has an `error`. Kill the watcher you started (`hc kill <slug>-w`) if it's still running.
 
-End by telling the user: PR URL, merged commit, review rounds, what was fixed along the way, and anything left
-over (a kept remote branch, a step that failed).
+One gap: when git can't reach the remote, deleting the remote branch is skipped without an error, even with
+`cleaned: true`. If `steps` has no `git push ... --delete`, check with
+`gh api repos/<owner>/<repo>/git/ref/heads/<branch>`: a 404 means the branch is gone. Report one that is still there as
+left over.
+
+Before you report, compare the merged diff with the task's limits. End by telling the user: PR URL, merged commit,
+review rounds, what was fixed along the way, what was verified and what wasn't (e.g. "tests pass; the UI was never rendered"),
+and anything left over (a kept remote branch, a step that failed, a file nothing uses any more, a workaround still in
+force).

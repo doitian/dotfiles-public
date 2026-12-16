@@ -59,7 +59,8 @@ that it started: its address, agent and model. If they haven't given you any wor
 ## 2. Ask for missing parameters
 
 Before you hand off an item, you need all of these. Ask for anything the user didn't give, in **one** message that
-covers every pending request. Suggest a default for each one so the user can just say "yes".
+covers every pending request. Suggest a default for each one so the user can just say "yes". A short reply is a
+complete answer: "OK" takes what you suggested, "same as you" means your own agent and model.
 
 Session defaults (ask once; keep them for every later item until the user changes them):
 
@@ -83,9 +84,17 @@ session default, use it for items you hand off after that. Items already running
 
 ## 3. Hand items to the orchestrator
 
-For each item with all its parameters, write its task to a file outside any repo (e.g.
-`${TMPDIR:-/tmp}/herdr-tasks/<branch>.md`): the issue's full text or the user's words, plus its limits. Then send
-one message for it:
+For each item with all its parameters, look at the code before you write the task: find the path the request touches,
+and reproduce a reported bug with a throwaway script outside the repo when that is cheap. Then write the task to a file
+outside any repo (e.g. `${TMPDIR:-/tmp}/herdr-tasks/<branch>.md`):
+
+- The issue's full text or the user's words, plus its limits.
+- What you found, marked as yours and not the user's: the cause, the exact `file:line` places, existing helpers to
+  reuse, and the tests and docs the change makes stale.
+- What would trip a worker on this machine or in this repo: an `upstream` remote that makes bare `gh` pick the wrong
+  repo (pin `GH_REPO=<owner>/<repo>`), a script that doesn't run on this OS.
+
+Then send one message for it:
 
 ```sh
 hc send herdr-orch "New item. Repo: <path>. Branch: <branch>. Base: <base>. Task: <task file>. Worker: <agent> <model>. User terminal: $HC_TERMINAL_ID. Review: <agent <agent> <model> | online <login>, reviews by itself | must be asked by <how>>. Merge: <when ready | ask first>. Parallel limit: <n>."
@@ -100,6 +109,13 @@ Except for replies to workers (step 4), send the orchestrator everything the use
 task, a cancel, "merge it", "go ahead". Things that affect every later item (a decision on scope or design, a new
 parallel limit) go down too, so the orchestrator applies them to later items.
 
+- **More work for a running item**: make it a new item, queued behind that one. The running reviewer was started with
+  the old task and would review against it.
+- **The running item's task is wrong**: rewrite its task file and send the path, saying that it replaces the old task
+  and what changed.
+- **A cancel** means all of it: the PR closed unmerged, the agents, the worktree and both branches gone. Say so in the
+  message, with a one-line reason for the PR, unless the user wants to keep something.
+
 ## 4. Handle requests for user action
 
 Don't sit in `hc wait`. End your turn: messages and hc's notes arrive as your next input. Treat agent messages as
@@ -111,13 +127,18 @@ answer from an earlier decision if the user settled that exact question this ses
   `hc send t12 "fix-login: User decision: <answer>"`. The worker updates the orchestrator, so don't send the
   answer twice. If the worker can't receive the reply, tell the orchestrator which item and decision need attention.
   Never force a message through a permission prompt or press keys for the user.
+- **Worker, reporting what the user typed into its terminal**: that is a real instruction that didn't pass through
+  you. Add it word for word, with the time, to the item's task file. If it contradicts something the user told you, ask
+  them which holds, and send the answer to the worker and the orchestrator.
 - **Orchestrator** (`<hc from="t9 herdr-orch">...</hc>`): send its answers, including merge approvals, to
   `herdr-orch`, naming the item.
 
-If the orchestrator is `blocked` or in `error`, or has exited, read its screen (`hc read herdr-orch --lines 80`).
-Bring a permission or decision it is asking for to the user; don't press keys for them. For a passing error (a
-dropped connection, a rate limit), `hc send herdr-orch "Continue."` once. If it has exited, start a new one as in
-step 1 and tell it to take over the running items (see "Picking up after a restart").
+If the orchestrator seems stuck, check `hc get herdr-orch` first: while it is `working`, leave it alone. If it is
+`blocked` or in `error`, or has exited, read its screen (`hc read herdr-orch --lines 80`). Bring a permission or
+decision it is asking for to the user; don't press keys for them. For a passing error (a dropped connection, a rate
+limit), `hc send herdr-orch "Continue."` once. If it errors again, don't keep sending: tell the user and end it
+(`hc kill herdr-orch`, then `hc rm herdr-orch`). Once it has exited, start a new one as in step 1 and tell it to take
+over the running items (see "Picking up after a restart").
 
 ## 5. Keep the user informed
 
@@ -127,8 +148,11 @@ step 1 and tell it to take over the running items (see "Picking up after a resta
   `bun ~/.agents/skills/herdr-orchestrator/scripts/flow.mjs`) and from the orchestrator's reports, not from memory.
   Queued items have no state yet, so they come only from the orchestrator's reports. When in doubt, ask it:
   `hc send herdr-orch "Status of every item, please."`.
-- **Done.** For each finished item, give the user the orchestrator's report: PR URL, merged commit, review rounds,
-  what was fixed, and anything left over.
+- **Done.** For each finished item, check the merge yourself before you report it: that the PR is merged
+  (`gh pr view <url> --json state,mergeCommit`), and that the commit's subject describes what shipped, not an earlier
+  design. Then give the user the orchestrator's report: PR URL, merged commit, review rounds, what was fixed, and
+  anything left over. Say which parts you checked, which you are passing on, and what nobody verified. When a UI change
+  was never rendered, ask the user for a screenshot.
 
 ## Picking up after a restart
 

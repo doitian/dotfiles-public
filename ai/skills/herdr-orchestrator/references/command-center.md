@@ -39,8 +39,10 @@ reviewer.
   latest ID from the command center (e.g. `t5`), not your own `$HC_TERMINAL_ID`.
 - The settings in the newest item message are the current ones: use them for that item and for anything you start
   after it. Items already running keep what they were started with.
-- A cancel: `flow cleanup <slug> --abandon --repo <path>` once the PR is closed or was never opened. Ask the command
-  center before you close an open PR.
+- A new version of a running item's task: replace the kept copy and tell the worker and any running reviewer what
+  changed, as in "What the user decides" in SKILL.md.
+- A cancel: `flow cleanup <slug> --abandon --repo <path>` once the PR is closed or was never opened. Close an open PR
+  (`gh pr close <url> --comment "<reason>"`) when the cancel says to; otherwise ask the command center first.
 
 ## What to send the command center
 
