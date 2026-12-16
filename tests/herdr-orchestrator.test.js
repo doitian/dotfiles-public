@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { agentArgv, buildMessage, classifyCheck, evaluate, reviewData, statusOf } from "../ai/skills/herdr-orchestrator/scripts/flow.mjs";
+import { agentArgv, buildMessage, classifyCheck, evaluate, nameSpace, reviewData, statusOf } from "../ai/skills/herdr-orchestrator/scripts/flow.mjs";
 
 const SKILL = join(import.meta.dir, "../ai/skills/herdr-orchestrator");
 
@@ -533,6 +533,28 @@ test("the reference briefs fill completely from what launch knows", () => {
   const reviewer = buildMessage(readFileSync(join(SKILL, "references/reviewer.md"), "utf8"), vars, "THE-TASK");
   expect(reviewer).toContain("THE-TASK");
   expect(reviewer).toContain(`head=${HEAD} verdict=`);
+});
+
+test("nameSpace waits for the space to show up and reports any other failure at once", () => {
+  const answers = (...list) => {
+    const calls = [];
+    return { calls, exec: (argv) => (calls.push(argv), list[Math.min(calls.length, list.length) - 1]) };
+  };
+  const missing = { code: 1, stdout: '{\n  "error": "no space \\"sp1\\""\n}\n', stderr: "" };
+  const ok = { code: 0, stdout: '{ "ok": true }', stderr: "" };
+
+  const late = answers(missing, missing, ok);
+  expect(nameSpace("sp1", "item", { exec: late.exec, delay: 1 })).toBeNull();
+  expect(late.calls).toHaveLength(3);
+  expect(late.calls[0]).toEqual(["herdr-app", "do", "space.rename", "--id", "sp1", "--name", "item"]);
+
+  const never = answers(missing);
+  expect(nameSpace("sp1", "item", { exec: never.exec, tries: 4, delay: 1 })).toContain("no space");
+  expect(never.calls).toHaveLength(4);
+
+  const closed = answers({ code: 1, stdout: "", stderr: "Herdr isn't open" });
+  expect(nameSpace("sp1", "item", { exec: closed.exec, delay: 1 })).toBe("Herdr isn't open");
+  expect(closed.calls).toHaveLength(1);
 });
 
 test("the script runs when it is started through a symlinked folder", () => {

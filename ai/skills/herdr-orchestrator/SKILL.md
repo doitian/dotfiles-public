@@ -71,10 +71,13 @@ flow new --branch <branch> --review online --reviewer <login>
 ```
 
 This fetches the base, adds the worktree at `<worktrees.directory>/<repo>/<branch>` (Herdr's own layout, default
-`~/.herdr/worktrees`) on a new branch from `<remote>/<base>`, runs `git-wta --setup <base repo> .` in it, and
-opens a Herdr space named after the slug without taking focus. Setup can take a while: run it through `hc run
---timeout 1800 env SSH_AUTH_SOCK="$SSH_AUTH_SOCK" bun ... new ...` if your shell tool would block on it. It refuses
-a branch that already exists locally or on the remote. If setup fails, the worktree stays: show the user the output.
+`~/.herdr/worktrees`) on a new branch from `<remote>/<base>`, and runs `git-wta --setup <base repo> .` in it. Setup
+can take a while: run it through `hc run --timeout 1800 env SSH_AUTH_SOCK="$SSH_AUTH_SOCK" bun ... new ...` if your
+shell tool would block on it. It refuses a branch that already exists locally or on the remote. If setup fails, the
+worktree stays: show the user the output.
+
+It opens no Herdr space yet: the item's first agent does, in step 3. Don't make a space, tab or shell for the item
+yourself.
 
 `agentGit` in the output says whether a program started by hc can reach the remote with git. An agent gets hc's
 environment, not your shell's, so an SSH agent that only an interactive profile exports is missing there. That is
@@ -98,11 +101,12 @@ flow launch <slug> --role worker --agent codex --model <m> --arg <codex flag> --
 flow launch <slug> --role worker --template <name> --task-file <file>
 ```
 
-It starts the agent with `hc run --bg` in the worktree, named `<slug>`, labeled `flow.item=<slug>`, in the item's
-Herdr space, with `--outlive-parent` so the work survives your session. Each agent gets what it needs to run
-unattended in a new worktree: Claude Code `--permission-mode auto` unless you pass `--mode`; pi `--approve`, which
-trusts the folder, unless you pass `--arg --no-approve`; codex `--no-daemon`. Use `--arg` for other flags
-(repeatable). The worker must be able to commit, push, and run `gh` without a person.
+It starts the agent with `hc run --bg` in the worktree, named `<slug>`, labeled `flow.item=<slug>`, with
+`--outlive-parent` so the work survives your session. The agent's own terminal is the first tab of the item's Herdr
+space, which is named after the slug and opens without taking focus; the reviewer gets the next tab. Each agent gets
+what it needs to run unattended in a new worktree: Claude Code `--permission-mode auto` unless you pass `--mode`; pi
+`--approve`, which trusts the folder, unless you pass `--arg --no-approve`; codex `--no-daemon`. Use `--arg` for other
+flags (repeatable). The worker must be able to commit, push, and run `gh` without a person.
 
 The task is kept beside the state file, and the reviewer gets it too. To send a whole first message of your own
 instead, pass `--message-file <file>`: its `{{...}}` placeholders are filled the same way. Read `warnings` in the
@@ -271,7 +275,7 @@ flow cleanup <slug> --abandon    # the user chose to drop it (PR closed, or none
 In order, it:
 
 1. Ends and removes the item's hc terminals (by the `flow.item` label).
-2. Closes its Herdr space, and ends and removes the space's own shell.
+2. Closes its Herdr space if it is still open, and ends and removes any other terminals in it.
 3. Runs `mbx clean` for a cargo worktree.
 4. Runs `git worktree remove`.
 5. Runs `git branch -D <branch>`.

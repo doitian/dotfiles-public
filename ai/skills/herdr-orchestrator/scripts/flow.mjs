@@ -3,6 +3,7 @@
 // state, squash merge it, and clean it all up. The judgment between those steps is in ../SKILL.md.
 
 import { spawnSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -12,11 +13,12 @@ const USAGE = `usage: bun flow.mjs <command> [options]
   new --branch NAME [--base BRANCH] [--remote NAME] [--review agent|online] [--reviewer LOGIN[,LOGIN]]
       [--no-space] [--no-setup]
       Make the work item: a worktree on a new branch from <remote>/<base>, set up with
-      \`git-wta --setup <repo> .\`, and a Herdr space for it. Also checks that a program started by hc
-      can reach the remote with git (agentGit in the output).
+      \`git-wta --setup <repo> .\`. Also checks that a program started by hc can reach the remote with
+      git (agentGit in the output). --no-space: keep its agents out of the Herdr window.
   launch SLUG --role worker|reviewer (--agent NAME [--model M] [--mode M] [--arg A]... | --template NAME)
       [--task-file FILE] [--message-file FILE]
-      Start the worker or reviewer agent in the worktree, in hc. Its first message is
+      Start the worker or reviewer agent in the worktree, in hc, as a tab of the item's Herdr space
+      (the first agent opens the space). Its first message is
       references/<role>.md, filled in. --task-file: the task, for the worker (needed) and kept for
       the reviewer. --message-file: a whole first message of your own, in place of the reference.
   status SLUG      The PR's state and what to do next, as JSON.
@@ -171,7 +173,7 @@ function cmdNew(opts, repo) {
   // --no-track: an upstream of <remote>/<base> would make a bare `git push` aim at the base branch.
   must(['git', '-C', repo.main, 'worktree', 'add', '--no-track', '-b', branch, worktree, `${remote}/${base}`]);
 
-  const state = { slug, branch, base, remote, repo: repo.main, worktree, review, space: null, pr: null, terminals: {}, created: new Date().toISOString() };
+  const state = { slug, branch, base, remote, repo: repo.main, worktree, review, space: opts.noSpace ? null : newSpaceId(), pr: null, terminals: {}, created: new Date().toISOString() };
   saveState(file, state);
   state.agentGit = agentGitAccess(worktree, remote, base);
   saveState(file, state);
@@ -187,13 +189,29 @@ function cmdNew(opts, repo) {
     }
   }
 
-  if (!opts.noSpace) {
-    const r = run(['herdr-app', 'do', 'space.new', '--name', slug, '--folder', worktree, '--focus', 'false']);
-    try { state.space = JSON.parse(r.stdout).space ?? null; } catch {}
-    if (!state.space) state.spaceError = (r.stderr || r.stdout).trim() || 'no space id returned';
-    saveState(file, state);
-  }
   print(state);
+}
+
+// ---------------------------------------------------------------- space
+
+// `space.new` always starts a terminal of its own, a shell nobody uses. Herdr makes a space for a `herdr.space` label
+// whose id it doesn't know, so the item gets an id here and its first agent's terminal opens the space.
+const newSpaceId = () => `sp${randomBytes(16).toString('hex')}`;
+
+function findSpace(id) {
+  try { return JSON.parse(run(['herdr-app', 'ls']).stdout).spaces.find((s) => s.id === id) ?? null; } catch { return null; }
+}
+
+const spaceIsGone = (r) => r.code !== 0 && /no space \\?"/.test(r.stderr + r.stdout);
+
+// The space shows up a moment after the terminal that opens it. Returns why it couldn't be named, or null.
+export function nameSpace(id, name, { exec = run, tries = 20, delay = 250 } = {}) {
+  for (let i = 1; ; i++) {
+    const r = exec(['herdr-app', 'do', 'space.rename', '--id', id, '--name', name]);
+    if (r.code === 0) return null;
+    if (!spaceIsGone(r) || i >= tries) return (r.stderr || r.stdout).trim() || `exit ${r.code}`;
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, delay);
+  }
 }
 
 // ---------------------------------------------------------------- launch
@@ -253,10 +271,13 @@ function cmdLaunch(opts, repo) {
   if (state.space) hcArgs.push('--label', `herdr.space=${state.space}`);
   // The worker holds the work and the reviewer its context: both keep running if this orchestrator's session ends.
   hcArgs.push('--outlive-parent');
+  const opensSpace = state.space && !findSpace(state.space);
   const out = json(['hc', ...hcArgs, '--', ...argv], { timeout: 120 });
   state.terminals[role] = out.address ?? name;
   state[`${role}Agent`] = opts.template ? { template: opts.template } : { agent: opts.agent, model: opts.model ?? null };
   saveState(file, state);
+  const unnamed = opensSpace ? nameSpace(state.space, state.slug) : null;
+  if (unnamed) warnings.push(`the agent is running, but its Herdr space could not be named ${state.slug}: ${unnamed}`);
   print({ role, address: state.terminals[role], name, ...(warnings.length ? { warnings } : {}), hc: out });
 }
 
@@ -522,10 +543,7 @@ function cmdCleanup(opts, repo) {
   const git = (...a) => run(['git', '-C', state.repo, ...a], { timeout: 120 });
   const branchSha = git('rev-parse', '--verify', '--quiet', `refs/heads/${state.branch}`).stdout.trim();
   const mine = json(['hc', 'ls', '--all', '--json', '--label', `flow.item=${state.slug}`]).terminals ?? [];
-  let space = null;
-  if (state.space) {
-    try { space = JSON.parse(run(['herdr-app', 'ls']).stdout).spaces.find((s) => s.id === state.space) ?? null; } catch {}
-  }
+  const space = state.space ? findSpace(state.space) : null;
 
   // Every check runs before anything is ended or removed, so a stop leaves the item as it was.
   if (!opts.force) {
@@ -550,9 +568,11 @@ function cmdCleanup(opts, repo) {
     if (t.state === 'live') step(`hc kill ${t.address}`, run(['hc', 'kill', t.address]));
     step(`hc rm ${t.address}`, run(['hc', 'rm', t.address]));
   }
-  if (space && step(`close space ${state.slug}`, run(['herdr-app', 'do', 'space.close', '--id', state.space, '--confirmed', 'true']))) {
-    // Closing ends the space's own terminals (its first tab's shell) a moment later, and `hc rm` refuses a running
-    // one: end each here first. Their records stay until removed.
+  // The space closes by itself once its last terminal ends, so it is often gone by now.
+  const closed = space && run(['herdr-app', 'do', 'space.close', '--id', state.space, '--confirmed', 'true']);
+  if (closed && step(`close space ${state.slug}`, spaceIsGone(closed) ? { code: 0 } : closed)) {
+    // Closing ends any other terminals in the space (tabs the user opened) a moment later, and `hc rm` refuses a
+    // running one: end each here first. Their records stay until removed.
     for (const t of space.tabs.flatMap((tab) => tab.terminals.map((x) => x.terminal))) {
       if (mine.some((m) => m.address === t)) continue;
       run(['hc', 'kill', t]);
