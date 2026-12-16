@@ -19,15 +19,23 @@ any that don't apply. Stop and report if a step fails rather than pressing on.
 
 ## 2. Pull request
 
-Only if the user asked for one. Create it with the **create-pr** skill and
-link the source task (issue, ticket, thread) in the body.
+Only if the user asked for one. Create it with the **create-pr** skill.
+Link the source task (issue, ticket, thread) in the body only if everyone
+who can see the PR can also see the source task, or the user explicitly
+approves sharing the link. If visibility is uncertain, omit the link and
+report the omission. Never copy private source details into a more widely
+visible PR.
 
 ## 3. Close the source task
 
 If the task came from an external system — GitHub issue, Jira, Notion, Google
-Tasks, etc. — mark it done there, with a short comment linking the commit or
-PR where the system supports it. Don't close it if the PR still needs review
-and the system tracks review separately (e.g. move to "In Review" instead).
+Tasks, etc. — mark it done there. Where the system supports comments, link
+the commit or PR only if everyone who can see the task can also see the
+commit or PR, or the user explicitly approves sharing the link. If visibility
+is uncertain, omit the link and report the omission.
+
+Don't close it if the PR still needs review and the system tracks review
+separately (e.g. move to "In Review" instead).
 
 ## 4. Reply to the requester
 

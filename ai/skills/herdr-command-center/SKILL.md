@@ -86,9 +86,13 @@ session default, use it for items you hand off after that. Items already running
 
 For each item with all its parameters, look at the code before you write the task: find the path the request touches,
 and reproduce a reported bug with a throwaway script outside the repo when that is cheap. Then write the task to a file
-outside any repo (e.g. `${TMPDIR:-/tmp}/herdr-tasks/<branch>.md`):
+outside any repo, in a uniquely named temporary directory accessible only to the current user. Keep the file while
+the item is queued or running. Delete it once the item is finished or cancelled.
 
-- The issue's full text or the user's words, plus its limits.
+Include:
+
+- The complete task requirements and limits. Preserve exact wording where it matters, but omit credentials,
+  personal information and unrelated private context.
 - What you found, marked as yours and not the user's: the cause, the exact `file:line` places, existing helpers to
   reuse, and the tests and docs the change makes stale.
 - What would trip a worker on this machine or in this repo: an `upstream` remote that makes bare `gh` pick the wrong
@@ -128,8 +132,9 @@ answer from an earlier decision if the user settled that exact question this ses
   answer twice. If the worker can't receive the reply, tell the orchestrator which item and decision need attention.
   Never force a message through a permission prompt or press keys for the user.
 - **Worker, reporting what the user typed into its terminal**: that is a real instruction that didn't pass through
-  you. Add it word for word, with the time, to the item's task file. If it contradicts something the user told you, ask
-  them which holds, and send the answer to the worker and the orchestrator.
+  you. Record the instruction and its time in the item's task file, preserving its meaning without copying sensitive
+  or unrelated content. If it contradicts something the user told you, ask them which holds, and send the answer to
+  the worker and the orchestrator.
 - **Orchestrator** (`<hc from="t9 herdr-orch">...</hc>`): send its answers, including merge approvals, to
   `herdr-orch`, naming the item.
 
