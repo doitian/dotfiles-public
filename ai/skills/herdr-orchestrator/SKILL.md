@@ -35,9 +35,11 @@ session ("use pi, review with X") holds for every later item: don't ask again.
   it: what is out of scope, which versions or platforms count, what the user has already decided.
 - **Worker agent and model**, e.g. `claude` with `opus`, `codex` with `gpt-6.1-sol`, `pi` with `<provider>/<id>`,
   `opencode`. Use one of `hc templates` only if one fits.
-- **Review**: either an **agent** (which agent and model; a different model from the worker's catches more), or an
+- **Review**: either a local **agent** (which agent and model; a different model from the worker's catches more), or an
   **online** reviewer: the bot's login (e.g. `copilot`, `coderabbitai`), and whether it reviews on its own or must
-  be asked (by `gh pr edit <n> --add-reviewer <login>` or a comment such as `@coderabbitai review`).
+  be asked (by `gh pr edit <n> --add-reviewer <login>` or a comment such as `@coderabbitai review`). When the user
+  wants a local reviewer but doesn't name one, see [Choosing a local reviewer](#choosing-a-local-reviewer) before you
+  ask: a config file may already name it.
 - **Repo**, when it isn't clearly the current one. **Branch name**: propose one (`<ticket>-<short-summary>`,
   lowercase, dashes). **Base**: default branch unless they say otherwise.
 
@@ -45,6 +47,21 @@ Two more have defaults, so don't ask: use these unless the user says otherwise.
 
 - **Merge policy**: merge each PR as soon as it is `ready`. The other choice is to ask the user before each merge.
 - **Parallel limit**: 3 items at once.
+
+### Choosing a local reviewer
+
+Follow step 1, "Pick the reviewer", of the `herdr-cross-model-review` skill
+(`~/.agents/skills/herdr-cross-model-review/SKILL.md`), with three changes:
+
+- Read `.compound-engineering/config.local.yaml` at the root of the item's repo, which may not be your current folder.
+- Ignore `cross_model_review_mode: off`: the user asked for a local review, and the PR can't be merged without one.
+- Compare the reviewer's model family with the **worker's**, not yours: the worker writes the change.
+
+If the config file chose the reviewer, tell the user which agent and model it named.
+
+Use only that step and the agent commands in its step 4 (see [Review](#review)). Don't run the rest of that skill for
+a work item: its reviewer writes its findings to a file and posts nothing on the PR, so `flow status` would wait for a
+review forever.
 
 ## 2. Make the work item
 
@@ -129,6 +146,16 @@ The PR must be reviewed on its current head before it can be `ready`.
 
   ```sh
   flow launch <slug> --role reviewer --agent pi --model <provider>/<id>
+  ```
+
+  For the flags that set effort and let the agent run unattended, use the command table in step 4 of
+  `herdr-cross-model-review`. `launch` already adds the model, the message, the flags listed in step 3 above, and
+  opencode's `mini` when you give a model; pass each remaining word with its own `--arg`. Write claude's tool list with
+  `=`, or it takes the message as more tools:
+
+  ```sh
+  flow launch <slug> --role reviewer --agent claude --model <m> --arg --disallowedTools=Edit,NotebookEdit,Agent --arg --effort --arg <e>
+  flow launch <slug> --role reviewer --agent grok --model <m> --arg --no-subagents --arg --permission-mode --arg auto --arg --effort --arg <e>
   ```
 
   `launch` reads the PR's number and head itself and sends `references/reviewer.md` with the task the worker got.
