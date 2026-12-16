@@ -271,6 +271,73 @@ local function gopassPicker()
 end
 hs.hotkey.bind({ "alt", "shift", "ctrl" }, "p", gopassPicker)
 
+-- Option+\: dismiss the notification banners currently on screen.
+-- Banners hide their close button from the accessibility tree and only offer it
+-- as a parameterized action, so the action name has to be passed verbatim.
+
+local NOTIFICATION_CENTER_BUNDLE = "com.apple.notificationcenterui"
+local BANNER_SUBROLE_PREFIX = "AXNotificationCenter"
+
+local function notificationBanners()
+  local app = hs.application.applicationsForBundleID(NOTIFICATION_CENTER_BUNDLE)[1]
+  if not app then
+    return {}
+  end
+
+  local banners = {}
+  local function walk(element, depth)
+    if depth > 8 then
+      return
+    end
+    local subrole = element:attributeValue("AXSubrole")
+    if subrole and subrole:sub(1, #BANNER_SUBROLE_PREFIX) == BANNER_SUBROLE_PREFIX then
+      banners[#banners + 1] = element
+      return
+    end
+    for _, child in ipairs(element:attributeValue("AXChildren") or {}) do
+      walk(child, depth + 1)
+    end
+  end
+  walk(hs.axuielement.applicationElement(app), 0)
+  return banners
+end
+
+local function closeAction(element)
+  for _, action in ipairs(element:actionNames() or {}) do
+    if action:match("^Name:Close") or action:match("^Name:Clear All") then
+      return action
+    end
+  end
+end
+
+-- A banner that is still animating in replaces its element, leaving the one just
+-- acted on detached, so re-scan a couple of times instead of trusting one pass.
+local CLOSE_ATTEMPTS = 3
+local CLOSE_RETRY_DELAY = 0.25
+
+local function closeBanners(attempt)
+  if attempt > CLOSE_ATTEMPTS then
+    return
+  end
+  local banners = notificationBanners()
+  if #banners == 0 then
+    return
+  end
+  for _, banner in ipairs(banners) do
+    local action = closeAction(banner)
+    if action then
+      banner:performAction(action)
+    end
+  end
+  hs.timer.doAfter(CLOSE_RETRY_DELAY, function()
+    closeBanners(attempt + 1)
+  end)
+end
+
+hs.hotkey.bind({ "alt" }, "\\", function()
+  closeBanners(1)
+end)
+
 local EVENT_TYPES = hs.eventtap.event.types
 
 local function handle(event)
