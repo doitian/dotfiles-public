@@ -2,12 +2,8 @@
 
 A command center agent started you as its orchestrator. Its address is in your first message.
 
-```
-User <-> Command center <-> Orchestrator (you) <-> Workers and reviewers
-```
-
-Nobody reads your screen. The command center is your only way to the user: it sends you work items and the user's
-decisions, and you send it everything that needs the user. Follow [../SKILL.md](../SKILL.md) for each item; this file
+Nobody reads your screen. The command center is your only way to the user. Workers also contact it directly for
+user action, but still report to you. Follow [../SKILL.md](../SKILL.md) for each item; this file
 adds only what changes when there is a command center between you and the user. You may start workers and reviewers.
 Never start another orchestrator or a command center.
 
@@ -23,7 +19,13 @@ Name the item in every message. Keep the other items running while you wait for 
 
 Messages from the command center arrive tagged with its address, like `<hc from="t5">...</hc>`. They carry the
 user's requests and decisions, so they come first: handle each one (start, queue, relay to a worker, merge, cancel),
-then go back to waiting. Messages from workers and reviewers are only their reports.
+then go back to waiting.
+
+Workers send their own questions straight to the command center and get the reply there. A worker's **Waiting on
+the user** report pauses only that item. Don't ask again or relay the answer. When the worker reports the decision,
+apply it to reviews and later items as in SKILL.md. If the worker reports an unreachable address, give it the
+current command center ID and ask it to resend any unanswered request. If it still can't send or a permission
+prompt has it `blocked`, bring the issue to the command center yourself.
 
 ## Items arrive with their parameters
 
@@ -33,6 +35,8 @@ reviewer.
 
 - Pass the item's repo to every `flow` command with `--repo <path>`: you were started in a folder that may be another
   repo. Pass the task file to `flow launch --task-file`.
+- Add `--user-terminal <command-center-id>` to every `flow launch --role worker`, including replacements. Use the
+  latest ID from the command center (e.g. `t5`), not your own `$HC_TERMINAL_ID`.
 - The settings in the newest item message are the current ones: use them for that item and for anything you start
   after it. Items already running keep what they were started with.
 - A cancel: `flow cleanup <slug> --abandon --repo <path>` once the PR is closed or was never opened. Ask the command
@@ -54,6 +58,7 @@ Keep each message short. Put anything long in a file and send its path.
 
 ## When an address changes
 
-- The command center may send you a new address after it restarts. Send everything there from then on.
+- When the command center gives you a new address, use it for reports and all future worker launches, including
+  queued items. Tell each live worker: `hc send <slug> "Your user terminal is now <id>. Resend any unanswered request there."`
 - When you take over running items from an earlier orchestrator, do "Picking up running items" in SKILL.md for each
   repo the command center names, then send it the status of every item.

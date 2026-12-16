@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { agentArgv, buildMessage, classifyCheck, evaluate, nameSpace, reviewData, statusOf } from "../ai/skills/herdr-orchestrator/scripts/flow.mjs";
+import { agentArgv, buildMessage, classifyCheck, evaluate, launchTerminals, nameSpace, reviewData, statusOf } from "../ai/skills/herdr-orchestrator/scripts/flow.mjs";
 
 const SKILL = join(import.meta.dir, "../ai/skills/herdr-orchestrator");
 
@@ -518,19 +518,37 @@ test("buildMessage fills placeholders, keeps optional blocks only with a value, 
   expect(buildMessage("no task slot for {{ORCH}}", { ORCH: "t1" }, null)).toBe("no task slot for t1");
 });
 
+test("launch needs an orchestrator even with a separate user terminal", () => {
+  expect(() => launchTerminals(undefined, "t5")).toThrow("HC_TERMINAL_ID");
+  expect(() => launchTerminals("t9", "--force")).toThrow("--user-terminal");
+  expect(launchTerminals("t9", "t9")).toEqual(launchTerminals("t9"));
+});
+
 test("the reference briefs fill completely from what launch knows", () => {
   const vars = {
-    SLUG: "item", BRANCH: "feat/x", BASE: "main", REMOTE: "origin", WORKTREE: "/w", REPO: "/r", ORCH: "t9",
+    SLUG: "item", BRANCH: "feat/x", BASE: "main", REMOTE: "origin", WORKTREE: "/w", REPO: "/r", ...launchTerminals("t9"),
     PR: 7, PR_URL: URL, HEAD,
   };
-  const worker = buildMessage(readFileSync(join(SKILL, "references/worker.md"), "utf8"), vars, "THE-TASK");
+  const template = readFileSync(join(SKILL, "references/worker.md"), "utf8");
+  const worker = buildMessage(template, vars, "THE-TASK");
   expect(worker).toContain("THE-TASK");
-  expect(worker).toContain("hc send t9");
+  expect(worker).toContain('hc send t9 "item: Need user action:');
+  expect(worker).toContain('hc send t9 "PR opened:');
+  expect(worker).not.toContain("Waiting on the user");
   expect(worker).not.toContain("SSH_AUTH_SOCK");
-  expect(buildMessage(readFileSync(join(SKILL, "references/worker.md"), "utf8"), { ...vars, SSH_AUTH_SOCK: "/tmp/agent.sock" }, "THE-TASK"))
+  expect(buildMessage(template, { ...vars, SSH_AUTH_SOCK: "/tmp/agent.sock" }, "THE-TASK"))
     .toContain("SSH_AUTH_SOCK=/tmp/agent.sock");
 
-  const reviewer = buildMessage(readFileSync(join(SKILL, "references/reviewer.md"), "utf8"), vars, "THE-TASK");
+  const routed = { ...vars, ...launchTerminals("t9", "t12y") };
+  const delegated = buildMessage(template, routed, "THE-TASK");
+  expect(delegated).toContain('hc send t12y "item: Need user action:');
+  expect(delegated).toContain('hc send t9 "item: Waiting on the user');
+  expect(delegated).toContain('hc send t9 "item: User decision:');
+  expect(delegated).toContain('hc send t9 "PR opened:');
+
+  const reviewer = buildMessage(readFileSync(join(SKILL, "references/reviewer.md"), "utf8"), routed, "THE-TASK");
+  expect(reviewer).toContain('hc send t9 "Reviewed');
+  expect(reviewer).not.toContain("hc send t12y");
   expect(reviewer).toContain("THE-TASK");
   expect(reviewer).toContain(`head=${HEAD} verdict=`);
 });
@@ -566,6 +584,7 @@ test("the script runs when it is started through a symlinked folder", () => {
       if (r.error?.code === "ENOENT") continue;
       expect(r.status).toBe(0);
       expect(r.stdout).toContain("usage: bun flow.mjs <command>");
+      expect(r.stdout).toContain("--user-terminal ID");
     }
   } finally {
     rmSync(dir, { recursive: true, force: true });

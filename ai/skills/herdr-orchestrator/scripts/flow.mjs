@@ -17,11 +17,13 @@ const USAGE = `usage: bun flow.mjs <command> [options]
       \`git-wta --setup <repo> .\`. Also checks that a program started by hc can reach the remote with
       git (agentGit in the output). --no-space: keep its agents out of the Herdr window.
   launch SLUG --role worker|reviewer (--agent NAME [--model M] [--mode M] [--arg A]... | --template NAME)
-      [--task-file FILE] [--message-file FILE]
+      [--task-file FILE] [--message-file FILE] [--user-terminal ID]
       Start the worker or reviewer agent in the worktree, in hc, as a tab of the item's Herdr space
       (the first agent opens the space). Its first message is
       references/<role>.md, filled in. --task-file: the task, for the worker (needed) and kept for
       the reviewer. --message-file: a whole first message of your own, in place of the reference.
+      --user-terminal: where the worker asks for user action (default: HC_TERMINAL_ID).
+      Reports still go to the launching terminal.
   status SLUG      The PR's state and what to do next, as JSON.
   watch SLUG [--interval S] [--timeout S]
       Re-check every S seconds (default 60) until there is something to act on or the state changes;
@@ -238,6 +240,12 @@ export function agentArgv({ agent, model, mode, args = [], template }, message) 
   return [agent, ...pre, ...(model ? ['--model', model] : []), ...args, message];
 }
 
+export function launchTerminals(orch, userTerminal = orch) {
+  if (!orch) throw new Error('HC_TERMINAL_ID is not set: launch from inside herdr-core, so the agent can report to you');
+  if (userTerminal !== orch && !/^t[a-z0-9]+$/.test(userTerminal)) throw new Error('--user-terminal needs a Herdr terminal ID, e.g. t5');
+  return { ORCH: orch, USER_TERMINAL: userTerminal, NOTIFY_ORCH: userTerminal === orch ? null : orch };
+}
+
 // {{NAME}} becomes its value; a {{#NAME}}...{{/NAME}} block stays only when NAME has one. {{TASK}} goes in last and
 // as it is, so braces in the task's own text are never read as placeholders.
 export function buildMessage(template, vars, task) {
@@ -255,7 +263,7 @@ function cmdLaunch(opts, repo) {
   const role = opts.role;
   if (!['worker', 'reviewer'].includes(role)) die('--role is worker or reviewer');
   if (!opts.agent && !opts.template) die('--agent or --template is needed');
-  const orch = process.env.HC_TERMINAL_ID || die('HC_TERMINAL_ID is not set: launch from inside herdr-core, so the agent can report to you', 1);
+  const terminals = launchTerminals(process.env.HC_TERMINAL_ID, opts.userTerminal);
 
   if (role === 'reviewer') {
     const pr = fetchPr(state);
@@ -268,11 +276,11 @@ function cmdLaunch(opts, repo) {
   const template = readFileSync(opts.messageFile ?? new URL(`${role}.md`, REFERENCES), 'utf8');
   const message = buildMessage(template, {
     SLUG: state.slug, BRANCH: state.branch, BASE: state.base, REMOTE: state.remote, WORKTREE: state.worktree, REPO: state.repo,
-    ORCH: orch, PR: state.pr?.number, PR_URL: state.pr?.url, HEAD: state.pr?.head, SSH_AUTH_SOCK: state.agentGit?.sshAuthSock,
+    ...terminals, PR: state.pr?.number, PR_URL: state.pr?.url, HEAD: state.pr?.head, SSH_AUTH_SOCK: state.agentGit?.sshAuthSock,
   }, task);
   const warnings = [];
-  if (role === 'worker' && !message.includes(orch)) {
-    warnings.push(`the message never names you (${orch}), so the worker won't report: pass the task with --task-file to wrap it in references/worker.md`);
+  if (role === 'worker' && !message.includes(terminals.ORCH)) {
+    warnings.push(`the message never names you (${terminals.ORCH}), so the worker won't report: pass the task with --task-file to wrap it in references/worker.md`);
   }
   if (role === 'worker' && state.agentGit?.ok === false && !state.agentGit.sshAuthSock) warnings.push(state.agentGit.note);
 

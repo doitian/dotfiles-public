@@ -52,5 +52,23 @@ It sends review comments, CI failures and merge conflicts. For each batch:
 Then report: `hc send {{ORCH}} "<what you fixed, what you declined and why, the new head sha>"`. When you declined
 everything and pushed nothing, say that instead of a sha: the reviewer is then asked to judge your replies.
 
-If you are stuck, or the task needs a decision only a person can make, say so with `hc send {{ORCH}}` and stop
-rather than guessing.
+## When you need the user
+
+{{#NOTIFY_ORCH}}
+First tell the orchestrator to pause this item: `hc send {{NOTIFY_ORCH}} "{{SLUG}}: Waiting on the user"`.
+{{/NOTIFY_ORCH}}
+Send requests for a decision, approval or other user action directly to the user terminal:
+
+```sh
+hc send {{USER_TERMINAL}} "{{SLUG}}: Need user action: <question or action>. <Options and consequences>."
+```
+
+End your turn and wait for the reply from {{USER_TERMINAL}} rather than guessing. After a restart, use the latest
+addresses the orchestrator gives you.
+{{#NOTIFY_ORCH}}
+When the answer arrives, report it to the orchestrator (`hc send {{NOTIFY_ORCH}} "{{SLUG}}: User decision: <answer>"`)
+so it can resume tracking this item.
+{{/NOTIFY_ORCH}}
+
+Follow the user's decision and resume work. For other blockers, or if you can't reach the user terminal, tell the
+orchestrator (`hc send {{ORCH}}`) and stop.

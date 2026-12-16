@@ -101,7 +101,12 @@ flow launch <slug> --role worker --agent codex --model <m> --arg <codex flag> --
 flow launch <slug> --role worker --template <name> --task-file <file>
 ```
 
-It starts the agent with `hc run --bg` in the worktree, named `<slug>`, labeled `flow.item=<slug>`, with
+The **user terminal** is where the worker asks for user action and gets the answer directly. It defaults to your
+`$HC_TERMINAL_ID`. If another terminal handles the user, add `--user-terminal <id>` to every worker launch,
+including replacements. For a command center, use its latest ID, not yours. In a custom message, use
+`{{USER_TERMINAL}}` for those requests and `{{ORCH}}` for reports.
+
+`launch` starts the agent with `hc run --bg` in the worktree, named `<slug>`, labeled `flow.item=<slug>`, with
 `--outlive-parent` so the work survives your session. The agent's own terminal is the first tab of the item's Herdr
 space, which is named after the slug and opens without taking focus; the reviewer gets the next tab. Each agent gets
 what it needs to run unattended in a new worktree: Claude Code `--permission-mode auto` unless you pass `--mode`; pi
@@ -113,6 +118,12 @@ instead, pass `--message-file <file>`: its `{{...}}` placeholders are filled the
 output when there are any.
 
 ## 4. Run the loop
+
+If a worker asks you for user action, get the user's answer and reply directly to the sending terminal with
+`hc send <worker-id> "<slug>: User decision: <answer>"`. If it reports **Waiting on the user**, another terminal
+handles the exchange. In either case, pause that item even if `flow status` says `no_pr`, `fix` or `ready`.
+Don't repeat the question or prompt the worker to continue. Resume when you reply or the worker reports the
+decision. Keep other items moving.
 
 Repeat until the verdict is `merged`, `closed`, or something needs the user:
 
@@ -207,7 +218,8 @@ A decline you disagree with goes back to it with your reason. If it touches what
 
 A finding that is about scope or design is the user's to settle. Their decision then goes to everyone it binds:
 
-- the worker, in the round message: what to do, or to decline the finding on its thread with that reason;
+- the worker, unless it already got the answer directly: what to do, or to decline the finding on its thread with
+  that reason;
 - the reviewer, in the re-review message, so it judges the answer against the decision;
 - the task file of every later item this session, so the next reviewer doesn't raise it again.
 
@@ -235,10 +247,11 @@ You own the queue: when an item is merged or abandoned, clean it up and start th
 After a restart, or when you take over from another orchestrator, run `flow list --repo <path>` for each repo and
 `flow status <slug> --repo <path>` for each item, and `flow sync --repo <path>` once (step 5): merges done while
 nobody watched leave the base branch's checkout behind. The agents still report to the address that launched them, so
-tell each live one (`hc get <slug>`, `hc get <slug>-rv`) yours, in double quotes so the shell fills it in:
+tell each live one (`hc get <slug>`, `hc get <slug>-rv`) yours. Replace `<user-id>` with the current command
+center or other specified user terminal ID, or your own `$HC_TERMINAL_ID` by default:
 
 ```sh
-hc send <slug> "The orchestrator is now $HC_TERMINAL_ID: send your reports here."
+hc send <slug> "Report to the new orchestrator at $HC_TERMINAL_ID. Your user terminal is <user-id>. Tell me if waiting on the user; resend unanswered requests if the user terminal changed."
 hc send <slug>-rv "The orchestrator is now $HC_TERMINAL_ID: send your reports here."
 ```
 
