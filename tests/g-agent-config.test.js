@@ -52,7 +52,7 @@ afterEach(async () => {
 const JEV_SETTINGS = {
   advisorJevClassifier: "radius/jev",
   advisorJevFilterEnabled: true,
-  advisorJevTurnGateEveryTurns: 5,
+  advisorJevTurnGateEveryTurns: 7,
 };
 
 /** Resolves only `commands`; the returned paths are never executed. */

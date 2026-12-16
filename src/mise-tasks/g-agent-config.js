@@ -109,7 +109,7 @@ async function patchPiAdvisor({ force = false } = {}) {
 const PI_ADVISOR_JEV_DEFAULTS = {
   advisorJevClassifier: "radius/jev",
   advisorJevFilterEnabled: true,
-  advisorJevTurnGateEveryTurns: 5,
+  advisorJevTurnGateEveryTurns: 7,
 };
 
 /**
