@@ -1,6 +1,6 @@
 ---
 name: herdr-orchestrator
-description: Turn this session into an orchestrator that starts worker agents on work items through herdr-core (hc) and sees each one through to a merged PR. For each item it makes a new git worktree set up with `git-wta --setup`, starts a chosen agent and model on the task there, has it open a PR, gets the PR reviewed by a second hc agent or an online review bot, sends merge conflicts, CI failures and review comments back to the worker until they are fixed, squash merges when ready, then removes the worktree, its hc terminals and Herdr space, and its branches. Use when asked to act as an orchestrator, to hand one or more tasks to agents and see them through to merged PRs, or to resume or check on such work.
+description: Turn this session into an orchestrator that starts worker agents on work items through herdr-core (hc) and sees each one through to a merged PR. For each item it makes a new git worktree set up with `git-wta --setup`, starts a chosen agent and model on the task there, has it open a PR, gets the PR reviewed by a second hc agent or an online review bot, sends merge conflicts, CI failures and review comments back to the worker until they are fixed, squash merges when ready while keeping the local checkout of the branch they merge into fast-forwarded, then removes the worktree, its hc terminals and Herdr space, and its branches. Use when asked to act as an orchestrator, to hand one or more tasks to agents and see them through to merged PRs, or to resume or check on such work.
 ---
 
 # Orchestrate work items to merged PRs with herdr-core
@@ -233,8 +233,9 @@ You own the queue: when an item is merged or abandoned, clean it up and start th
 ### Picking up running items
 
 After a restart, or when you take over from another orchestrator, run `flow list --repo <path>` for each repo and
-`flow status <slug> --repo <path>` for each item. The agents still report to the address that launched them, so tell
-each live one (`hc get <slug>`, `hc get <slug>-rv`) yours, in double quotes so the shell fills it in:
+`flow status <slug> --repo <path>` for each item, and `flow sync --repo <path>` once (step 5): merges done while
+nobody watched leave the base branch's checkout behind. The agents still report to the address that launched them, so
+tell each live one (`hc get <slug>`, `hc get <slug>-rv`) yours, in double quotes so the shell fills it in:
 
 ```sh
 hc send <slug> "The orchestrator is now $HC_TERMINAL_ID: send your reports here."
@@ -264,6 +265,25 @@ flow merge <slug>
 It re-checks the status and merges only when it is `ready`, with `gh pr merge --squash --match-head-commit <head>`.
 A push after that check makes it fail instead of merging unseen commits. GitHub's default squash title and body
 are used. If it fails, run `flow status <slug> --repo <path>` and continue the loop.
+
+### Keeping the base branch current
+
+The checkout that has the base branch doesn't move when GitHub squash merges a PR: it falls behind the branch the
+workers merge into. So a successful `flow merge` also fetches `<remote>/<base>` and fast-forwards that checkout; its
+output has the result in `base`. Run the same step on its own when the base moves without you merging into it (a PR
+merged somewhere else, a push by someone else), and when you start or take over a session:
+
+```sh
+flow sync [--base <base>] [--repo <path>]
+```
+
+Without `--base` it takes the repo's default branch: the one workers merge into, unless the user named another base
+for their items, and then you pass that. It moves a worktree only when that worktree has `<base>` checked out, with no
+uncommitted changes and no commits of its own. Everything else goes to `skipped`: `already up to date` is the normal
+case and needs nothing, while a checkout with changes or commits of its own, or a fetch that failed, does need the
+user. Then carry on: don't stash, reset or force anything to make that checkout move. A worktree that holds a flow
+item is skipped too, so a base something else is stacked on never moves under a running worker. A sync that cannot
+run at all is reported in `base.error` of the merge's output, never as a failed merge.
 
 ## 6. Clean up
 

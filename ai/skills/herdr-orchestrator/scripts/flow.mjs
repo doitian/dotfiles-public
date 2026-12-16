@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Deterministic steps of the herdr-orchestrator skill: make a work item's worktree, launch its agents in hc, read its PR's
-// state, squash merge it, and clean it all up. The judgment between those steps is in ../SKILL.md.
+// state, squash merge it, keep the base branch's checkout current, and clean it all up. The judgment between those
+// steps is in ../SKILL.md.
 
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -25,7 +26,12 @@ const USAGE = `usage: bun flow.mjs <command> [options]
   watch SLUG [--interval S] [--timeout S]
       Re-check every S seconds (default 60) until there is something to act on or the state changes;
       exits 124 after --timeout (default 1800).
-  merge SLUG       Squash merge the PR, only when status says ready.
+  merge SLUG       Squash merge the PR, only when status says ready. Also does what "sync" does, for the
+      item's base branch.
+  sync [--base BRANCH] [--remote NAME]
+      Fetch <remote>/<base> (default: the default branch) and fast-forward the worktree that has it checked
+      out, when that is safe: no uncommitted changes, no commits of its own. Skips anything else and says
+      why. --base: usually the base of the items you are running.
   cleanup SLUG [--abandon] [--force]
       Once the PR is merged: end the item's terminals, close its space, remove the worktree, and
       delete the local and remote branch. --abandon: the PR is closed or was never opened.
@@ -65,9 +71,10 @@ function parseArgs(argv) {
   return opts;
 }
 
-function run(argv, { cwd, timeout = 120, stdio } = {}) {
+function run(argv, { cwd, timeout = 120, stdio, env } = {}) {
   const r = spawnSync(argv[0], argv.slice(1), {
     cwd, encoding: 'utf8', timeout: timeout * 1000, windowsHide: true, maxBuffer: 64 << 20, stdio,
+    ...(env ? { env: { ...process.env, ...env } } : {}),
   });
   if (r.error) return { code: -1, stdout: '', stderr: r.error.message };
   return { code: r.status ?? -1, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
@@ -123,12 +130,18 @@ const print = (v) => console.log(JSON.stringify(v, null, 2));
 
 // ---------------------------------------------------------------- new
 
-function defaultBranch(main, remote) {
+// The remote's default branch, or null when it can't be told: sync reports that, `new` insists on an answer.
+function remoteDefaultBranch(main, remote) {
   const r = run(['git', '-C', main, 'symbolic-ref', '--short', `refs/remotes/${remote}/HEAD`]);
   if (r.code === 0) return r.stdout.trim().replace(`${remote}/`, '');
   const gh = run(['gh', 'repo', 'view', '--json', 'defaultBranchRef', '--jq', '.defaultBranchRef.name'], { cwd: main, timeout: 60 });
-  if (gh.code === 0 && gh.stdout.trim()) return gh.stdout.trim();
-  die(`can't tell ${remote}'s default branch; pass --base`, 1);
+  return gh.code === 0 && gh.stdout.trim() ? gh.stdout.trim() : null;
+}
+
+function defaultBranch(main, remote) {
+  const branch = remoteDefaultBranch(main, remote);
+  if (!branch) die(`can't tell ${remote}'s default branch; pass --base`, 1);
+  return branch;
 }
 
 // An agent runs with hc's environment, not this shell's: an SSH agent that only an interactive profile exports
@@ -505,6 +518,81 @@ async function cmdWatch(opts, repo) {
   if (result.verdict === 'wait' && fingerprint(result) === first) process.exit(124);
 }
 
+// ---------------------------------------------------------------- sync
+
+function worktreeList(dir) {
+  return must(['git', '-C', dir, 'worktree', 'list', '--porcelain']).split(/\r?\n\r?\n/).map((block) => {
+    const lines = block.split(/\r?\n/).filter(Boolean);
+    const path = lines.find((l) => l.startsWith('worktree '))?.slice('worktree '.length);
+    const ref = lines.find((l) => l.startsWith('branch '))?.slice('branch '.length).replace(/^refs\/heads\//, '');
+    return { path: path ? normPath(path) : null, branch: ref ?? null };
+  }).filter((w) => w.path && w.branch);
+}
+
+// A squash merge on GitHub leaves the checkout the base branch lives in behind it. Moving that checkout is only a
+// fast-forward, and only when nothing local is in the way; anything else is left alone and said in `skipped`.
+export function syncBase(repo, { base, remote = 'origin' } = {}) {
+  const branch = base || remoteDefaultBranch(repo.main, remote);
+  if (!branch) return { branch: null, remote, updated: [], skipped: [{ why: `can't tell ${remote}'s default branch; pass --base` }] };
+  const updated = [];
+  const skipped = [];
+  const mine = itemWorktrees(repo);
+  const where = worktreeList(repo.main).filter((w) => w.branch === branch);
+  if (!where.length) skipped.push({ why: `${branch} is checked out in no worktree of ${repo.main}` });
+  for (const w of where) {
+    // Where another item is stacked on this base, moving it would move a running worker's worktree under it.
+    if (mine.some((wt) => pathKey(wt) === pathKey(w.path))) {
+      skipped.push({ worktree: w.path, why: "it holds a flow item's work, which may be running" });
+      continue;
+    }
+    try {
+      if (must(['git', '-C', w.path, 'status', '--porcelain', '--untracked-files=no'])) {
+        skipped.push({ worktree: w.path, why: 'it has uncommitted changes' });
+        continue;
+      }
+      // The explicit refspec updates the remote-tracking ref even when this clone's own refspec doesn't cover it.
+      const tracking = `refs/remotes/${remote}/${branch}`;
+      const fetched = run(['git', '-C', w.path, 'fetch', '--no-tags', remote, `+refs/heads/${branch}:${tracking}`],
+        { timeout: 300, env: { GIT_TERMINAL_PROMPT: '0' } });
+      if (fetched.code !== 0) {
+        skipped.push({ worktree: w.path, why: `fetch failed: ${(fetched.stderr || fetched.stdout).trim().split(/\r?\n/)[0]}` });
+        continue;
+      }
+      const behind = Number(must(['git', '-C', w.path, 'rev-list', '--count', `HEAD..${tracking}`]));
+      if (!behind) { skipped.push({ worktree: w.path, why: `already up to date with ${remote}/${branch}` }); continue; }
+      if (Number(must(['git', '-C', w.path, 'rev-list', '--count', `${tracking}..HEAD`]))) {
+        skipped.push({ worktree: w.path, why: `it has commits that are not on ${remote}/${branch}` });
+        continue;
+      }
+      const from = must(['git', '-C', w.path, 'rev-parse', '--short', 'HEAD']);
+      const r = run(['git', '-C', w.path, 'merge', '--ff-only', tracking], { timeout: 120 });
+      if (r.code !== 0) {
+        skipped.push({ worktree: w.path, why: (r.stderr || r.stdout).trim().split(/\r?\n/)[0] || `merge exited ${r.code}` });
+        continue;
+      }
+      updated.push({ worktree: w.path, from, to: must(['git', '-C', w.path, 'rev-parse', '--short', 'HEAD']), commits: behind });
+    } catch (e) {
+      skipped.push({ worktree: w.path, why: String(e?.message ?? e) });
+    }
+  }
+  return { branch, remote, updated, skipped };
+}
+
+// The worktrees of the items in this repo: a base branch one of them is on is not the user's to move.
+function itemWorktrees(repo) {
+  if (!existsSync(repo.stateDir)) return [];
+  return readdirSync(repo.stateDir).filter((f) => f.endsWith('.json')).flatMap((f) => {
+    try {
+      const wt = JSON.parse(readFileSync(`${repo.stateDir}/${f}`, 'utf8'))?.worktree;
+      return wt ? [normPath(wt)] : [];
+    } catch { return []; }
+  });
+}
+
+function cmdSync(opts, repo) {
+  print(syncBase(repo, { base: opts.base, remote: opts.remote }));
+}
+
 // ---------------------------------------------------------------- merge
 
 function cmdMerge(opts, repo) {
@@ -518,8 +606,15 @@ function cmdMerge(opts, repo) {
   // --match-head-commit: nothing pushed after this check gets merged unseen.
   const r = run(['gh', 'pr', 'merge', String(result.pr.number), '--squash', '--match-head-commit', result.pr.head], { cwd: state.repo, timeout: 120 });
   const after = fetchPr(state);
-  print({ merged: after?.state === 'MERGED', pr: result.pr.url, output: (r.stdout + r.stderr).trim() });
-  if (after?.state !== 'MERGED') process.exit(1);
+  const merged = after?.state === 'MERGED';
+  let base;
+  if (merged) {
+    // The merge has happened: nothing about the base branch's checkout may turn that into a failure. The PR's own
+    // base ref wins over the item's, since that is where the merge went.
+    try { base = syncBase(repo, { base: after.baseRefName || state.base, remote: state.remote }); } catch (e) { base = { error: String(e?.message ?? e) }; }
+  }
+  print({ merged, pr: result.pr.url, ...(base ? { base } : {}), output: (r.stdout + r.stderr).trim() });
+  if (!merged) process.exit(1);
 }
 
 // ---------------------------------------------------------------- cleanup
@@ -623,6 +718,7 @@ async function main() {
     case 'status': return cmdStatus(opts, repo);
     case 'watch': return cmdWatch(opts, repo);
     case 'merge': return cmdMerge(opts, repo);
+    case 'sync': return cmdSync(opts, repo);
     case 'cleanup': return cmdCleanup(opts, repo);
     case 'list': return cmdList(repo);
     default: die(`unknown command: ${opts.cmd}\n${USAGE}`);
