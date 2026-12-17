@@ -143,7 +143,7 @@ test("patchAgents fills in pi's default provider and model only when both are un
   });
 
   for (const configured of [
-    { defaultProvider: "alibaba-cn", defaultModel: "deepseek-v4.1-flash-1017" },
+    { defaultProvider: "alibaba-cn", defaultModel: "deepseek-v4.1-flash-1214" },
     { defaultProvider: "alibaba-cn" },
     { defaultModel: "qwen3.8-max" },
   ]) {
@@ -166,7 +166,7 @@ test("an Aliyun endpoint gives pi the qwen4-max catalog entry", async () => {
   expect(provider.models.map(({ id }) => id)).toEqual([
     "qwen4-max",
     "glm-5.4",
-    "deepseek-v4.1-flash-1017",
+    "deepseek-v4.1-flash-1214",
   ]);
   expect(provider.models.find(({ id }) => id === "qwen4-max")).toMatchObject({
     reasoning: true,

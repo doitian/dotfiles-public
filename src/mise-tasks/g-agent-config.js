@@ -208,8 +208,8 @@ const ALIBABA_CN_MODELS = [
     maxTokens: 131072,
   },
   {
-    id: "deepseek-v4.1-flash-1017",
-    name: "DeepSeek V4.1 Flash (1017)",
+    id: "deepseek-v4.1-flash-1214",
+    name: "DeepSeek V4.1 Flash (1214)",
     reasoning: true,
     thinkingLevelMap: {
       minimal: null,
