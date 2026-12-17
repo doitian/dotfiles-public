@@ -45,7 +45,7 @@ export class McpHttpClient {
     token,
     fetchImpl = fetch,
     protocolVersion = DEFAULT_PROTOCOL_VERSION,
-    clientInfo = { name: "flomo-cli", version: "0.1.0" },
+    clientInfo = { name: "mcp-cli", version: "0.1.0" },
     timeout = 30_000,
   }) {
     Object.assign(this, { url, token, fetchImpl, protocolVersion, clientInfo, timeout });

@@ -19,7 +19,6 @@ function gopassFixture(extraBots = {}) {
       personal: "personal",
       "desktop-notification": "desktop",
     }),
-    "web/flomoapp.com/ian": entry("", { FLOMO_MCP_TOKEN: "flomo-token" }),
     "key/grok-bot/webhook-inbox": entry("inbox-token", { webhook_url: "https://inbox.test/webhook" }),
     ...extraBots,
   };
@@ -77,7 +76,7 @@ test("ev-secrets tolerates a missing key/grok-bot prefix but still requires the 
       throw new Error(`gopass: ${name} not found`);
     },
     store: recordingStore(),
-  }).catch(() => {});
+  }).catch(() => { });
   expect(reads).toContain("key/grok-bot/webhook-inbox");
 });
 

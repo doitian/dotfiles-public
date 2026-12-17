@@ -59,10 +59,9 @@ export async function main(args = Bun.argv.slice(2), {
   }
 
   const openaiEntry = args[0] ?? "default"
-  const [openai, pushover, flomo, grokBots, seededBots] = await Promise.all([
+  const [openai, pushover, grokBots, seededBots] = await Promise.all([
     readEntry(`key/openai/${openaiEntry}`),
     readEntry("web/pushover.net/ian"),
-    readEntry("web/flomoapp.com/ian"),
     readGrokBots(),
     readSeededBots(),
   ]);
@@ -75,8 +74,6 @@ export async function main(args = Bun.argv.slice(2), {
   await set("pushover-agent-token", pushover.fields.get("agent"));
   await set("pushover-personal-token", pushover.fields.get("personal"));
   await set("pushover-desktop-notification-token", pushover.fields.get("desktop-notification"));
-
-  await set("flomo-mcp-token", flomo.fields.get("FLOMO_MCP_TOKEN"));
 
   for (const { key, webhookUrl, token } of grokBots) {
     const names = secretNamesForBot(key);
