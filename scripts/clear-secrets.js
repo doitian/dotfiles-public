@@ -2,8 +2,7 @@
 /**
  * Clear stored credentials by category. No args clears all categories.
  */
-import { secrets } from "bun";
-import { SERVICE_NAME } from "../src/lib/secrets.js";
+import { SERVICE_NAME, secretStore } from "../src/lib/secrets.js";
 import { BOT_INDEX_SECRET, secretNamesForBot } from "../src/grokbot-send.js";
 
 export const CATEGORIES = {
@@ -21,7 +20,7 @@ export const CATEGORIES = {
 export const SECRET_NAMES = Object.values(CATEGORIES).flat();
 
 /** Every bot seeded by ev-secrets, read from the index Bun secrets cannot enumerate itself. */
-export async function indexedBotSecrets(store = secrets) {
+export async function indexedBotSecrets(store = secretStore) {
   const raw = await store.get({ service: SERVICE_NAME, name: BOT_INDEX_SECRET });
   let keys;
   try {
@@ -58,7 +57,7 @@ if (import.meta.main) {
   }
 
   for (const name of names) {
-    const deleted = await secrets.delete({
+    const deleted = await secretStore.delete({
       service: SERVICE_NAME,
       name,
     });

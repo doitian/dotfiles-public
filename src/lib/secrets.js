@@ -1,17 +1,18 @@
 /**
- * Credentials via Bun Secrets API (env fallback, optional TTY prompt).
- * Service name used for Bun.secrets get/set/delete.
+ * Credentials via Bun Secrets API, or the `security` tool on macOS (env fallback, optional TTY prompt).
  */
 import { secrets, $ } from "bun";
 import { readHidden } from "./io.js";
+import { createKeychainStore } from "./keychain.js";
 import { posixQuote } from "./shell.js";
 
 export const SERVICE_NAME = "me.iany.bin";
+export const secretStore = process.platform === "darwin" ? createKeychainStore() : secrets;
 const DISABLE_ENV_VAR_NAME = "NO_SECRET_ENV_VAR";
 
 /**
- * Resolve a secret: try env vars first, then Bun.secrets, then prompt (without echo) and store if TTY.
- * @param {string} secretName - Name used for Bun.secrets (e.g. "openai-api-key").
+ * Resolve a secret: try env vars first, then {@link secretStore}, then prompt (without echo) and store if TTY.
+ * @param {string} secretName - Name used in the store (e.g. "openai-api-key").
  * @param {...string} envVarNames - Env var names to check in order (e.g. "OPENAI_API_KEY").
  * @returns {Promise<string>} The secret value.
  * @throws {Error} When value is not set and stdin is not a TTY.
@@ -24,7 +25,7 @@ export async function getSecret(secretName, ...envVarNames) {
 export async function resolveSecret(
   secretName,
   envVarNames,
-  { env = process.env, store = secrets, isTTY = process.stdin.isTTY, ask = readHidden } = {},
+  { env = process.env, store = secretStore, isTTY = process.stdin.isTTY, ask = readHidden } = {},
 ) {
   const disable_flag = env[DISABLE_ENV_VAR_NAME];
   if (disable_flag == null || disable_flag === "") {

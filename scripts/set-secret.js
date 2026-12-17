@@ -3,9 +3,8 @@
  * Set a single secret, reading the value from stdin so it stays out of argv and shell history.
  * Run: bun run set-secret <secret-name>, or pipe the value in.
  */
-import { secrets } from "bun";
 import { readHidden } from "../src/lib/io.js";
-import { SERVICE_NAME } from "../src/lib/secrets.js";
+import { SERVICE_NAME, secretStore } from "../src/lib/secrets.js";
 import { SECRET_NAMES } from "./clear-secrets.js";
 
 function exit(message) {
@@ -29,4 +28,4 @@ if (!value) {
   exit(`No value provided for ${name}`);
 }
 
-await secrets.set({ service: SERVICE_NAME, name, value });
+await secretStore.set({ service: SERVICE_NAME, name, value });

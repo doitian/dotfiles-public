@@ -5,8 +5,7 @@
  * any other entry (e.g. herdr) is stored under its basename as the bot key. Bots that vanish
  * from gopass have their webhook secrets removed, using the index stored in grokbot-bots.
  */
-import { secrets, } from "bun";
-import { SERVICE_NAME, gopass, gopassList } from "../src/lib/secrets.js";
+import { SERVICE_NAME, gopass, gopassList, secretStore } from "../src/lib/secrets.js";
 import {
   BOT_INDEX_SECRET,
   CREDENTIALS_ENTRY,
@@ -18,7 +17,7 @@ import {
 export async function main(args = Bun.argv.slice(2), {
   listEntries = gopassList,
   readEntry = gopass,
-  store = secrets,
+  store = secretStore,
 } = {}) {
   async function set(name, value) {
     await store.set({ service: SERVICE_NAME, name, value });
