@@ -51,7 +51,8 @@ Send these, and only these, so it can keep the user up to date without reading e
 - **Started or queued**: slug, branch, worker and reviewer, or which item it is queued behind.
 - **Stage changes**: working, in review, fixing round N, ready, merged, in one short line per change.
 - **Decisions** from "When to stop and ask the user", with what each option would do.
-- **Ready**, with the PR URL, when the merge policy is "ask first".
+- **Ready**, with the PR URL: a merge is the user's call, so this goes to the command center every time unless the
+  user said to merge each PR when ready. Merging is theirs to approve; `flow merge` takes `--user-approved` for that.
 - **Done**: the report that ends step 6.
 - **Your own problems**: a `flow` command that keeps failing, or anything you can't go on without.
 - **Status** of every item (stage, PR, waiting on) when the command center asks for it.

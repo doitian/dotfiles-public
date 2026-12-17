@@ -28,8 +28,9 @@ const USAGE = `usage: bun flow.mjs <command> [options]
   watch SLUG [--interval S] [--timeout S]
       Re-check every S seconds (default 60) until there is something to act on or the state changes;
       exits 124 after --timeout (default 1800).
-  merge SLUG       Squash merge the PR, only when status says ready. Also does what "sync" does, for the
-      item's base branch.
+  merge SLUG --user-approved
+      Squash merge the PR, only when status says ready and the user has said to merge this PR:
+      --user-approved is required. Also does what "sync" does, for the item's base branch.
   sync [--base BRANCH] [--remote NAME]
       Fetch <remote>/<base> (default: the default branch) and fast-forward the worktree that has it checked
       out, when that is safe: no uncommitted changes, no commits of its own. Skips anything else and says
@@ -54,7 +55,7 @@ function die(msg, code = 2) {
 function parseArgs(argv) {
   const opts = { cmd: argv[0], slug: null, args: [] };
   const multi = new Set(['--arg']);
-  const flags = new Set(['--no-space', '--no-setup', '--abandon', '--force']);
+  const flags = new Set(['--no-space', '--no-setup', '--abandon', '--force', '--user-approved']);
   for (let i = 1; i < argv.length; i++) {
     const a = argv[i];
     if (a === '-h' || a === '--help') { console.log(USAGE); process.exit(0); }
@@ -499,11 +500,15 @@ function recordPr(file, state, result) {
   }
 }
 
+// `ready` says the PR can merge, not that anyone asked for it: the note names the user's part, which also holds under a
+// merge-when-ready policy (that is the one case where the merge-when-ready approval is already given).
+export const readyNote = (slug) => `ready to merge; run \`flow merge ${slug} --user-approved\` only if the user approved this PR or set merge-when-ready`;
+
 function cmdStatus(opts, repo) {
   const { file, state } = loadState(repo, opts.slug);
   const result = assess(state);
   recordPr(file, state, result);
-  print({ slug: state.slug, branch: state.branch, worktree: state.worktree, terminals: state.terminals, ...result });
+  print({ slug: state.slug, branch: state.branch, worktree: state.worktree, terminals: state.terminals, ...result, ...(result.verdict === 'ready' ? { note: readyNote(state.slug) } : {}) });
 }
 
 const fingerprint = (s) => JSON.stringify({
@@ -604,6 +609,9 @@ function cmdSync(opts, repo) {
 // ---------------------------------------------------------------- merge
 
 function cmdMerge(opts, repo) {
+  // A merge is the user's call: the PR looking ready is no go-ahead of its own, and the flag is what records that they
+  // gave one. Never pass it on your own judgment.
+  if (!opts.userApproved) die('merge needs the user to have said to merge this PR: ask them, then rerun with --user-approved', 1);
   const { file, state } = loadState(repo, opts.slug);
   const result = assess(state);
   recordPr(file, state, result);

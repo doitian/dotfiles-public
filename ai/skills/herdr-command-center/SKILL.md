@@ -1,6 +1,6 @@
 ---
 name: herdr-command-center
-description: Turn this session into a command center that talks to the user and starts one orchestrator agent (herdr-orchestrator) to manage the workers. The orchestrator hands each request to change a repo to a new worker in its own worktree and sees it through PR, review and merge. The command center never does that work itself. It asks for missing parameters, passes items to the orchestrator, relays user decisions directly to the workers that asked, and keeps the user up to date with a status board. Use when asked to act as a command center or dispatcher, or to hand every request to agents and track them while staying free to talk.
+description: Turn this session into a command center that talks to the user and starts one orchestrator agent (herdr-orchestrator) to manage the workers. The orchestrator hands each request to change a repo to a new worker in its own worktree and sees it through PR and review, and merges only once the user says to. The command center never does that work itself. It asks for missing parameters, passes items to the orchestrator, relays user decisions directly to the workers that asked, and keeps the user up to date with a status board. Use when asked to act as a command center or dispatcher, or to hand every request to agents and track them while staying free to talk.
 disable-model-invocation: true
 ---
 
@@ -67,7 +67,8 @@ Session defaults (ask once; keep them for every later item until the user change
 - **Worker agent and model**, e.g. `claude` with `opus`, `codex` with `<model>`, `pi` with `<provider>/<id>`.
 - **Review**: an agent (which agent and model; suggest a different model from the worker's), or an online bot (its
   login, and whether it reviews by itself or must be asked).
-- **Merge policy**: merge each PR as soon as it is ready, or ask the user before each merge.
+- **Merge policy**: ask the user before each merge, unless they said to merge each PR as soon as it is ready. Ask
+  first by default and never assume a "go ahead" they didn't give.
 - **Parallel limit**: how many items may run at once (suggest 3).
 
 For each item:
@@ -101,7 +102,7 @@ Include:
 Then send one message for it:
 
 ```sh
-hc send herdr-orch "New item. Repo: <path>. Branch: <branch>. Base: <base>. Task: <task file>. Worker: <agent> <model>. User terminal: $HC_TERMINAL_ID. Review: <agent <agent> <model> | online <login>, reviews by itself | must be asked by <how>>. Merge: <when ready | ask first>. Parallel limit: <n>."
+hc send herdr-orch "New item. Repo: <path>. Branch: <branch>. Base: <base>. Task: <task file>. Worker: <agent> <model>. User terminal: $HC_TERMINAL_ID. Review: <agent <agent> <model> | online <login>, reviews by itself | must be asked by <how>>. Merge: <ask first | when ready only if the user asked for it>. Parallel limit: <n>."
 ```
 
 Send the session defaults with every item, so the orchestrator never has to remember a change. The orchestrator
@@ -136,7 +137,9 @@ answer from an earlier decision if the user settled that exact question this ses
   or unrelated content. If it contradicts something the user told you, ask them which holds, and send the answer to
   the worker and the orchestrator.
 - **Orchestrator** (`<hc from="t9 herdr-orch">...</hc>`): send its answers, including merge approvals, to
-  `herdr-orch`, naming the item.
+  `herdr-orch`, naming the item. A PR that is ready to merge is the user's decision, never yours: ask them, and pass
+  on their yes, or say that they haven't given one. Only a standing "merge each PR as soon as it is ready" they said
+  this session covers a merge you didn't ask about.
 
 If the orchestrator seems stuck, check `hc get herdr-orch` first: while it is `working`, leave it alone. If it is
 `blocked` or in `error`, or has exited, read its screen (`hc read herdr-orch --lines 80`). Bring a permission or

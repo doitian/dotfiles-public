@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { agentArgv, buildMessage, classifyCheck, deleteRemoteBranch, evaluate, launchTerminals, nameSpace, reviewData, statusOf } from "../ai/skills/herdr-orchestrator/scripts/flow.mjs";
+import { agentArgv, buildMessage, classifyCheck, deleteRemoteBranch, evaluate, launchTerminals, nameSpace, readyNote, reviewData, statusOf } from "../ai/skills/herdr-orchestrator/scripts/flow.mjs";
 
 const SKILL = join(import.meta.dir, "../ai/skills/herdr-orchestrator");
 
@@ -620,6 +620,31 @@ test("the script runs when it is started through a symlinked folder", () => {
       expect(r.stdout).toContain("usage: bun flow.mjs <command>");
       expect(r.stdout).toContain("--user-terminal ID");
     }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the ready note names the item and the user's part in merging", () => {
+  expect(readyNote("fix-login")).toBe("ready to merge; run `flow merge fix-login --user-approved` only if the user approved this PR or set merge-when-ready");
+});
+
+test("merge refuses unless the user's go-ahead is passed", () => {
+  const runtime = ["node", "bun"].find((r) => !spawnSync(r, ["--version"], { encoding: "utf8" }).error);
+  if (!runtime) return;
+  const dir = mkdtempSync(join(tmpdir(), "herdr-orchestrator-merge-"));
+  try {
+    spawnSync("git", ["-C", dir, "init", "-b", "main"], { encoding: "utf8" });
+    const flow = (args) => spawnSync(runtime, [join(SKILL, "scripts/flow.mjs"), ...args], { cwd: dir, encoding: "utf8" });
+
+    const refused = flow(["merge", "no-such-branch"]);
+    expect(refused.status).toBe(1);
+    expect(refused.stderr).toContain("then rerun with --user-approved");
+
+    // With the go-ahead it goes on to the item, which is where this repo has nothing to merge.
+    const approved = flow(["merge", "no-such-branch", "--user-approved"]);
+    expect(approved.status).toBe(3);
+    expect(approved.stderr).toContain("no work item no-such-branch");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

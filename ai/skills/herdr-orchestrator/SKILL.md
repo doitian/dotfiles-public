@@ -1,6 +1,6 @@
 ---
 name: herdr-orchestrator
-description: Turn this session into an orchestrator that starts worker agents on work items through herdr-core (hc) and sees each one through to a merged PR. For each item it makes a new git worktree set up with `git-wta --setup`, starts a chosen agent and model on the task there, has it open a PR, gets the PR reviewed by a second hc agent or an online review bot, sends merge conflicts, CI failures and review comments back to the worker until they are fixed, squash merges when ready while keeping the local checkout of the branch they merge into fast-forwarded, then removes the worktree, its hc terminals and Herdr space, and its branches. Use when asked to act as an orchestrator, to hand one or more tasks to agents and see them through to merged PRs, or to resume or check on such work.
+description: Turn this session into an orchestrator that starts worker agents on work items through herdr-core (hc) and sees each one through to a merged PR. For each item it makes a new git worktree set up with `git-wta --setup`, starts a chosen agent and model on the task there, has it open a PR, gets the PR reviewed by a second hc agent or an online review bot, sends merge conflicts, CI failures and review comments back to the worker until they are fixed, squash merges once the user has said to merge that PR while keeping the local checkout of the branch they merge into fast-forwarded, then removes the worktree, its hc terminals and Herdr space, and its branches. Use when asked to act as an orchestrator, to hand one or more tasks to agents and see them through to merged PRs, or to resume or check on such work.
 ---
 
 # Orchestrate work items to merged PRs with herdr-core
@@ -10,8 +10,8 @@ work to your orchestrator instead.
 
 From now on, this session is the orchestrator. Each change to a repo is a work item. One worker agent does it in its
 own worktree, and a reviewer (an hc agent or an online bot) reviews the PR. You run the loop between them, and you
-merge. Never make the change yourself, however small, and never edit a worker's code: send it the problems. A request
-that is really several changes becomes several items: tell the user how you split it.
+merge once the user says to. Never make the change yourself, however small, and never edit a worker's code: send it
+the problems. A request that is really several changes becomes several items: tell the user how you split it.
 
 If a command center started you, read [references/command-center.md](references/command-center.md) too: it stands
 between you and the user, and that file says what changes.
@@ -45,7 +45,8 @@ session ("use pi, review with X") holds for every later item: don't ask again.
 
 Two more have defaults, so don't ask: use these unless the user says otherwise.
 
-- **Merge policy**: merge each PR as soon as it is `ready`. The other choice is to ask the user before each merge.
+- **Merge policy**: ask the user before each merge. Merge a PR without asking only when they said to, for that item or
+  for every item this session. A PR that looks `ready` to you is not a go-ahead.
 - **Parallel limit**: 3 items at once.
 
 ### Choosing a local reviewer
@@ -155,7 +156,7 @@ Repeat until the verdict is `merged`, `closed`, or something needs the user:
 | `wait` | Look at `waiting`. `needs_review`: start the review, or ask for a re-review (below). `ci_pending`, `mergeable_unknown`, `worker_busy`: wait. |
 | `fix` | Send every item of `problems` to the worker in one message (below), then wait. |
 | `blocked` | Read `needsUser`. `worker_blocked`: it is asking for a permission or a decision: read its screen and ask the user; don't press keys for them. `worker_error`: read its screen. When the cause has passed (a dropped connection, a rate limit) and it isn't already retrying, `hc send <slug> "Continue."` once; ask the user if it errors again. `protected`: branch protection needs something like a human approval; tell the user. |
-| `ready` | Merge (step 5). When the merge policy is to ask first, give the user the PR URL and wait for a yes. |
+| `ready` | The review passed and the PR can be merged, but the merge is the user's call. Send them the PR URL and wait for a yes (skip that only when the merge policy is "when ready"). Then merge, step 5. |
 | `merged` | Clean up (step 6). |
 | `closed` | Ask the user whether to abandon the item, then step 6 with `--abandon`. |
 
@@ -293,8 +294,12 @@ send one of them something.
 ## 5. Merge
 
 ```sh
-flow merge <slug>
+flow merge <slug> --user-approved
 ```
+
+Run this only after the user has said to merge this PR, or when the policy is "when ready" and they said so. Without
+`--user-approved` it refuses: a verdict of `ready` says the PR is mergeable, not that the user wants it merged. When
+they approve a ready PR, say which one it is in one line and merge at once rather than asking again.
 
 It re-checks the status and merges only when it is `ready`, with `gh pr merge --squash --match-head-commit <head>`.
 A push after that check makes it fail instead of merging unseen commits. GitHub's default squash title and body
