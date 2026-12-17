@@ -5,7 +5,7 @@
 
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 
@@ -23,7 +23,8 @@ const USAGE = `usage: bun flow.mjs <command> [options]
       references/<role>.md, filled in. --task-file: the task, for the worker (needed) and kept for
       the reviewer. --message-file: a whole first message of your own, in place of the reference.
       --user-terminal: where the worker asks for user action (default: HC_TERMINAL_ID).
-      Reports still go to the launching terminal.
+      Reports still go to the launching terminal. A claude agent's worktree is first marked trusted
+      in ~/.claude.json, so its folder-trust dialog can't hold the first message.
   status SLUG      The PR's state and what to do next, as JSON.
   watch SLUG [--interval S] [--timeout S]
       Re-check every S seconds (default 60) until there is something to act on or the state changes;
@@ -241,6 +242,41 @@ export function agentArgv({ agent, model, mode, args = [], template }, message) 
   return [agent, ...pre, ...(model ? ['--model', model] : []), ...args, message];
 }
 
+// Claude Code holds the first message behind a folder-trust dialog that no flag turns off, so a new worktree needs the
+// answer written into its own per-folder record first: that is the switch Claude's changelog names. Claude asks about
+// the real path, and a worktree can be reached under either spelling, so both get the answer.
+const claudeConfig = () => process.env.CLAUDE_CONFIG_DIR
+  ? `${process.env.CLAUDE_CONFIG_DIR}/.claude.json`
+  : `${homedir()}/.claude.json`;
+
+export function trustClaudeFolder(dir, config = claudeConfig()) {
+  let file = config;
+  try { file = realpathSync(config); } catch { /* the config may not exist yet: write where it was named */ }
+  if (!existsSync(file)) return `${file} is missing, so Claude Code may ask whether to trust ${dir}`;
+  let data, mode;
+  try {
+    data = JSON.parse(readFileSync(file, 'utf8'));
+    mode = statSync(file).mode;
+  } catch (e) {
+    return `can't read ${file}: ${e.message}`;
+  }
+  let real = dir;
+  try { real = realpathSync(dir); } catch { /* keep the path as given */ }
+  const projects = (data.projects ??= {});
+  const wanted = [...new Set([real, dir])].filter((k) => projects[k]?.hasTrustDialogAccepted !== true);
+  if (!wanted.length) return null;
+  for (const key of wanted) projects[key] = { ...projects[key], hasTrustDialogAccepted: true };
+  const tmp = `${file}.${process.pid}.tmp`;
+  try {
+    writeFileSync(tmp, JSON.stringify(data, null, 2), { mode: mode & 0o777 });
+    renameSync(tmp, file);
+  } catch (e) {
+    rmSync(tmp, { force: true });
+    return `can't write ${file}: ${e.message}`;
+  }
+  return null;
+}
+
 export function launchTerminals(orch, userTerminal = orch) {
   if (!orch) throw new Error('HC_TERMINAL_ID is not set: launch from inside herdr-core, so the agent can report to you');
   if (userTerminal !== orch && !/^t[a-z0-9]+$/.test(userTerminal)) throw new Error('--user-terminal needs a Herdr terminal ID, e.g. t5');
@@ -288,6 +324,10 @@ function cmdLaunch(opts, repo) {
   const mode = opts.mode ?? (opts.agent === 'claude' ? 'auto' : undefined);
   const argv = agentArgv({ agent: opts.agent, model: opts.model, mode, args: opts.args, template: opts.template }, message);
   const name = role === 'worker' ? state.slug : `${state.slug}-rv`;
+  if (opts.agent === 'claude' && !opts.template) {
+    const untrusted = trustClaudeFolder(state.worktree);
+    if (untrusted) warnings.push(`${untrusted}: its first message waits behind Claude Code's folder-trust question; the user answers it on its screen (on 2.1.345: \`hc keys ${name} down enter\`)`);
+  }
   const hcArgs = ['run', '--bg', '--json', '--name', name, '--cwd', state.worktree,
     '--label', `flow.item=${state.slug}`, '--label', `flow.role=${role}`];
   if (state.space) hcArgs.push('--label', `herdr.space=${state.space}`);

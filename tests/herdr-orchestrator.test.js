@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { agentArgv, buildMessage, classifyCheck, deleteRemoteBranch, evaluate, launchTerminals, nameSpace, readyNote, reviewData, statusOf } from "../ai/skills/herdr-orchestrator/scripts/flow.mjs";
+import { agentArgv, buildMessage, classifyCheck, deleteRemoteBranch, evaluate, launchTerminals, nameSpace, readyNote, reviewData, statusOf, trustClaudeFolder } from "../ai/skills/herdr-orchestrator/scripts/flow.mjs";
 
 const SKILL = join(import.meta.dir, "../ai/skills/herdr-orchestrator");
 
@@ -516,6 +516,46 @@ test("buildMessage fills placeholders, keeps optional blocks only with a value, 
   expect(() => buildMessage(template, {}, "do it")).toThrow("the message still has placeholders: {{ORCH}}");
   expect(() => buildMessage(template, { ORCH: "t1" }, null)).toThrow("pass --task-file");
   expect(buildMessage("no task slot for {{ORCH}}", { ORCH: "t1" }, null)).toBe("no task slot for t1");
+});
+
+test("trustClaudeFolder records Claude's folder-trust answer without touching the rest", () => {
+  const dir = mkdtempSync(join(tmpdir(), "flow-trust-"));
+  try {
+    const cfg = join(dir, "claude.json");
+    writeFileSync(cfg, JSON.stringify({
+      projects: { "/elsewhere": { hasTrustDialogAccepted: true, allowedTools: ["Bash"] } },
+      other: 1,
+    }), { mode: 0o600 });
+
+    expect(trustClaudeFolder(dir, cfg)).toBeNull();
+    let saved = JSON.parse(readFileSync(cfg, "utf8"));
+    expect(saved.projects[realpathSync(dir)].hasTrustDialogAccepted).toBe(true);
+    expect(saved.projects["/elsewhere"]).toEqual({ hasTrustDialogAccepted: true, allowedTools: ["Bash"] });
+    expect(saved.other).toBe(1);
+    expect(statSync(cfg).mode & 0o777).toBe(0o600);
+
+    // A second launch of the same worktree rewrites nothing, so an already trusted folder keeps its own fields.
+    saved.projects[realpathSync(dir)].allowedTools = ["Edit"];
+    writeFileSync(cfg, JSON.stringify(saved));
+    expect(trustClaudeFolder(dir, cfg)).toBeNull();
+    const after = JSON.parse(readFileSync(cfg, "utf8")).projects[realpathSync(dir)];
+    expect(after).toEqual({ hasTrustDialogAccepted: true, allowedTools: ["Edit"] });
+
+    expect(trustClaudeFolder(dir, join(dir, "missing.json"))).toContain("missing.json is missing");
+    writeFileSync(cfg, "{not json");
+    expect(trustClaudeFolder(dir, cfg)).toContain("can't read");
+
+    // A config reached through a symlink stays a symlink: the target gets the answer.
+    const target = join(dir, "real.json");
+    const link = join(dir, "linked.json");
+    writeFileSync(target, JSON.stringify({ projects: {} }));
+    symlinkSync(target, link);
+    expect(trustClaudeFolder(dir, link)).toBeNull();
+    expect(lstatSync(link).isSymbolicLink()).toBe(true);
+    expect(JSON.parse(readFileSync(target, "utf8")).projects[realpathSync(dir)].hasTrustDialogAccepted).toBe(true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("launch needs an orchestrator even with a separate user terminal", () => {

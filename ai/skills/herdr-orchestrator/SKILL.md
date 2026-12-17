@@ -114,9 +114,11 @@ including replacements. For a command center, use its latest ID, not yours. In a
 `launch` starts the agent with `hc run --bg` in the worktree, named `<slug>`, labeled `flow.item=<slug>`, with
 `--outlive-parent` so the work survives your session. The agent's own terminal is the first tab of the item's Herdr
 space, which is named after the slug and opens without taking focus; the reviewer gets the next tab. Each agent gets
-what it needs to run unattended in a new worktree: Claude Code `--permission-mode auto` unless you pass `--mode`; pi
-`--approve`, which trusts the folder, unless you pass `--arg --no-approve`; codex `--no-daemon`. Use `--arg` for other
-flags (repeatable). The worker must be able to commit, push, and run `gh` without a person.
+what it needs to run unattended in a new worktree: Claude Code `--permission-mode auto` unless you pass `--mode`,
+and its worktree written into `~/.claude.json` as trusted, since Claude's folder-trust dialog has no flag and would
+hold the first message; pi `--approve`, which trusts the folder, unless you pass `--arg --no-approve`; codex
+`--no-daemon`. Use `--arg` for other flags (repeatable). The worker must be able to commit, push, and run `gh`
+without a person.
 
 The task is kept beside the state file, and the reviewer gets it too. To send a whole first message of your own
 instead, pass `--message-file <file>`: its `{{...}}` placeholders are filled the same way. Read `warnings` in the
