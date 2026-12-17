@@ -34,7 +34,8 @@ step 1 is already done. If something is missing or unclear, ask the command cent
 reviewer.
 
 - Pass the item's repo to every `flow` command with `--repo <path>`: you were started in a folder that may be another
-  repo. Pass the task file to `flow launch --task-file`.
+  repo. Pass the task file to `flow launch --task-file` as the command center wrote it: the work of reading the code,
+  deciding the approach and planning belongs to the worker, and you add none of it.
 - Add `--user-terminal <command-center-id>` to every `flow launch --role worker`, including replacements. Use the
   latest ID from the command center (e.g. `t5`), not your own `$HC_TERMINAL_ID`.
 - The settings in the newest item message are the current ones: use them for that item and for anything you start

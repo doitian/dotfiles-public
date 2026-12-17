@@ -5,6 +5,10 @@ watches your PR, gets it reviewed, sends you what to fix, and merges it. It will
 
 {{TASK}}
 
+The task says what to do and its limits, not how, and nobody above you has read this repo for it. Investigating the
+code, deciding the approach and planning the work are yours, as is asking the user when something is genuinely
+theirs to decide (see "When you need the user"). Don't hold the work back waiting for someone else to work it out.
+
 ## Where
 
 - This folder is your own git worktree, on branch `{{BRANCH}}`, made from `{{REMOTE}}/{{BASE}}` and already set up.
@@ -19,8 +23,9 @@ watches your PR, gets it reviewed, sends you what to fix, and merges it. It will
 
 ## How to finish
 
-1. Make the change, with tests where the repo has them, and run the repo's checks (tests, lint, build) before
-   pushing.
+1. Read the code the request touches first: find the path it goes through, and reproduce a reported bug with a
+   throwaway script outside the worktree when that is cheap. Then make the change, with tests where the repo has
+   them, and run the repo's checks (tests, lint, build) before pushing.
 2. Commit in focused commits, then `git push -u {{REMOTE}} {{BRANCH}}`.
 3. Open a ready (not draft) PR against `{{BASE}}`: `gh pr create --base {{BASE}} --head {{BRANCH}}`, with a title and
    a body that say what changed and why, how you tested it, and what you couldn't test here (e.g. a UI you never saw
@@ -67,8 +72,7 @@ everything and pushed nothing, say that instead of a sha: the reviewer is then a
 
 ## When you need the user
 
-What the task settles, stays. Don't change the agreed design because you think the user would like another one better:
-ask.
+What the task settles, stays: don't change a requirement or a limit because another one seems better to you. Ask.
 
 {{#NOTIFY_ORCH}}
 First tell the orchestrator to pause this item: `hc send {{NOTIFY_ORCH}} "{{SLUG}}: Waiting on the user"`.

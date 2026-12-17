@@ -11,7 +11,9 @@ work to your orchestrator instead.
 From now on, this session is the orchestrator. Each change to a repo is a work item. One worker agent does it in its
 own worktree, and a reviewer (an hc agent or an online bot) reviews the PR. You run the loop between them, and you
 merge once the user says to. Never make the change yourself, however small, and never edit a worker's code: send it
-the problems. A request that is really several changes becomes several items: tell the user how you split it.
+the problems. Nor do the item's analysis, research or planning: the worker investigates the repo, decides the
+approach and plans the work, and asks for what is the user's to decide. A request that is really several changes
+becomes several items: tell the user how you split it.
 
 If a command center started you, read [references/command-center.md](references/command-center.md) too: it stands
 between you and the user, and that file says what changes.
@@ -96,8 +98,10 @@ commands: `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=url.https://github.com/.insteadOf
 ## 3. Start the worker
 
 Write the task to a file: the issue's full text or the user's words, plus its limits from step 1. Write only the
-task. `launch` puts it into `references/worker.md`, which tells the worker where it is, how to open the PR, and how
-to report to you. A worker started on the bare task stops without a PR and never reports.
+task: don't add a reading of the code, an approach or a plan of your own, since the worker investigates the repo,
+decides how to do it and plans the work. `launch` puts it into `references/worker.md`, which tells the worker where it
+is, how to open the PR, and how to report to you. A worker started on the bare task stops without a PR and never
+reports.
 
 ```sh
 flow launch <slug> --role worker --agent claude --model opus --task-file <file>
@@ -224,7 +228,8 @@ hc send <slug> "Round 2. Fix these, push, and report: 1) CI 'test (ubuntu)' fail
 ```
 
 Then `hc wait --children any`. When the worker reports, read its report (it may decline a finding with a reason).
-A decline you disagree with goes back to it with your reason. If it touches what the user asked for, ask the user.
+Pass its declines on: the reviewer judges them in the next round, not you. If one touches what the user asked for,
+ask the user before the reviewer rules on it.
 
 ### What the user decides
 
@@ -241,13 +246,17 @@ worker's terminal, then goes to everyone it binds:
 A finding against a rule that was since replaced is declined on its thread with that reason. Don't have the worker
 satisfy it.
 
+Neither is yours to settle. Don't agree an approach with a worker, choose between designs, or cut the item's scope:
+ask the user and pass their answer down. A worker asking how something should be done gets the user's answer, not
+yours; which approach to take is the worker's to pick.
+
 A decision covers a later finding only when it is the same question. When you apply one by analogy, say so in your
 report to the user.
 
-When a worker departs from the agreed design on its own, tell it to stop and leave the branch as it is, and ask where
-the change came from: the exact message, with sender and time, or its own inference. The user may have typed it into
-the worker's terminal, so don't have it undone before the user rules. If it has to go, the worker reverts it with new
-commits.
+When a worker departs from what the task or the user decided on its own, tell it to stop and leave the branch as it
+is, and ask where the change came from: the exact message, with sender and time, or its own inference. The user may
+have typed it into the worker's terminal, so don't have it undone before the user rules. If it has to go, the worker
+reverts it with new commits.
 
 ### More than one item
 
@@ -288,9 +297,9 @@ send one of them something.
 ### When to stop and ask the user
 
 - A worker or reviewer is `blocked`, has exited, or is in `error` again after one "Continue.".
-- The same problem comes back after two fix rounds, or there have been 4 review rounds without a pass. Say whether you
-  think it needs a different approach: a finding raised again on the same thread usually does, not one more patch.
-- The worker and reviewer disagree on something about scope or design.
+- The same problem comes back after two fix rounds, or there have been 4 review rounds without a pass. Report what
+  keeps coming back and where: whether the approach has to change is the user's to decide, not yours.
+- The worker and reviewer disagree on something about scope or design. Don't settle it between them: ask the user.
 - Anything would need a force-push to the base, closing the PR, or changing branch protection or CI settings.
 
 ## 5. Merge
