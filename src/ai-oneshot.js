@@ -13,6 +13,7 @@ import { loadFileContent, prependToInput } from "./lib/ai-input.js";
 import { resolveThinking, thinkingHelp } from "./lib/ai-thinking.js";
 import { readLines, readStdin } from "./lib/io.js";
 import { OpenAI, runOneshot } from "./lib/openai.js";
+import { openAIEnvVars, setMiseEnv as writeMiseEnv } from "./lib/mise.js";
 import { getOpenAICredentials } from "./lib/secrets.js";
 
 const USAGE = `Usage: ai-oneshot [options] [user prompt...]
@@ -25,6 +26,7 @@ Options:
 ${thinkingHelp("medium")}
   --no-thinking        Alias for --thinking none; conflicts with other efforts
   -s, --system <text>  System prompt (instruction for the model)
+  --set-mise-env       Write the effective OpenAI environment variables to mise.local.toml
   -h, --help            Show this help
 `;
 
@@ -36,6 +38,7 @@ function parseArgs() {
       help: { type: "boolean", short: "h" },
       model: { type: "string", short: "m" },
       "no-thinking": { type: "boolean" },
+      "set-mise-env": { type: "boolean" },
       thinking: { type: "string" },
       system: { type: "string", short: "s" },
     },
@@ -50,12 +53,17 @@ function parseArgs() {
     model: values.model ?? null,
     thinking: resolveThinking(values.thinking, "medium", values["no-thinking"]),
     prefix,
+    setMiseEnv: values["set-mise-env"],
     systemPrompt: values.system ?? null,
   };
 }
 
 async function main() {
-  const { file, model: cliModel, thinking, prefix, systemPrompt } = parseArgs();
+  const { file, model: cliModel, thinking, prefix, setMiseEnv, systemPrompt } = parseArgs();
+  if (setMiseEnv) {
+    await writeMiseEnv(openAIEnvVars(await getOpenAICredentials()));
+    return;
+  }
 
   const { apiKey, baseURL, model } = await getOpenAICredentials();
   const selectedModel = cliModel ?? model;

@@ -5,7 +5,8 @@ import { hostname } from "node:os";
 import { dirname, join } from "node:path";
 import { home } from "./lib/env.js";
 import { readStdin } from "./lib/io.js";
-import { getPushoverCredentials } from "./lib/secrets.js";
+import { setMiseEnv } from "./lib/mise.js";
+import { getPushoverCredentials, pushoverEnvNames } from "./lib/secrets.js";
 import { send } from "./lib/pushover.js";
 import { configureWindows } from "./lib/dn-windows.js";
 
@@ -15,6 +16,7 @@ function usage(code = 0) {
   const out = code === 0 ? process.stdout : process.stderr;
   out.write(`Usage: dn-pushover setup
        dn-pushover teardown [--cleanup]
+       dn-pushover --set-mise-env [app]  (default app: desktop-notification)
        dn-pushover <notification-id>  (Linux mako hook)
 
 Forward desktop notifications to Pushover with a [DN][hostname] title prefix.
@@ -84,6 +86,23 @@ async function configureMako(action) {
 async function main() {
   const args = process.argv.slice(2);
   if (args.length === 1 && ["-h", "--help"].includes(args[0])) usage();
+  if (args[0] === "--set-mise-env" || args[0]?.startsWith("--set-mise-env=")) {
+    const arg = args[0];
+    let app;
+    if (arg.includes("=")) {
+      app = arg.slice("--set-mise-env=".length) || "desktop-notification";
+    } else {
+      const next = args[1];
+      app = next != null && !next.startsWith("-") ? next : "desktop-notification";
+    }
+    const { userKey, appToken } = await getPushoverCredentials(app);
+    const names = pushoverEnvNames(app);
+    await setMiseEnv({
+      [names.userKey]: userKey,
+      [names.appToken]: appToken,
+    });
+    return;
+  }
   if (!["win32", "linux"].includes(process.platform)) {
     throw new Error("Only Windows and Linux are supported");
   }

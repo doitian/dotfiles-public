@@ -46,3 +46,32 @@ export async function getMisePathEntries(configRoot) {
     return [];
   }
 }
+
+
+export async function setMiseEnv(vars, { file = "mise.local.toml" } = {}) {
+  const assignments = Object.entries(vars)
+    .filter(([, value]) => value != null)
+    .map(([key, value]) => `${key}=${value}`);
+  if (!assignments.length) return;
+  const result = await $`mise set --file ${file} ${assignments}`.quiet().nothrow();
+  if (result.exitCode !== 0) {
+    throw new Error(`mise set failed with exit code ${result.exitCode}`);
+  }
+}
+
+
+export function openAIEnvVars({ apiKey, baseURL, model }) {
+  let host = "";
+  try {
+    host = new URL(baseURL).hostname.toLowerCase();
+  } catch { }
+  const apiKeyVar =
+    host === "opencode.ai" || host.endsWith(".opencode.ai")
+      ? "OPENCODE_API_KEY"
+      : "OPENAI_API_KEY";
+  return {
+    OPENAI_BASE_URL: baseURL,
+    [apiKeyVar]: apiKey,
+    OPENAI_DEFAULT_MODEL: model,
+  };
+}

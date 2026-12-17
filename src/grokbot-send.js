@@ -6,6 +6,7 @@
  */
 import { parseArgs as parseArgsUtil } from "node:util";
 import { readStdin } from "./lib/io.js";
+import { setMiseEnv } from "./lib/mise.js";
 import { resolveSecret } from "./lib/secrets.js";
 
 /** gopass entry basename of the shared inbox that routes by recipient name. */
@@ -15,6 +16,18 @@ export const GROKBOT_ENTRY_PREFIX = "key/grok-bot";
 
 const ENDPOINT_ENV_VARS = ["GROK_BOT_WEBHOOK_URL", "GROK_BOT_WEBHOOK_ENDPOINT"];
 const TOKEN_ENV_VARS = ["GROK_BOT_WEBHOOK_TOKEN"];
+
+export function envNamesForBot(botKey = DEFAULT_BOT_KEY) {
+  const key = botKey.toLowerCase();
+  if (key === DEFAULT_BOT_KEY) {
+    return { endpoints: ENDPOINT_ENV_VARS, token: TOKEN_ENV_VARS[0] };
+  }
+  const suffix = key.toUpperCase().replaceAll(/[^A-Z0-9]+/g, "_");
+  return {
+    endpoints: [`GROK_BOT_${suffix}_WEBHOOK_URL`, `GROK_BOT_${suffix}_WEBHOOK_ENDPOINT`],
+    token: `GROK_BOT_${suffix}_WEBHOOK_TOKEN`,
+  };
+}
 
 /**
  * Bun secret names holding a bot's webhook. The default inbox keeps the unprefixed names;
@@ -42,31 +55,54 @@ const USAGE = `Usage: grokbot-send [options] [message...]
 Send a message through the Grok Bot webhook. With no message arguments, read it from stdin.
 
 Options:
-  -t, --to <bots>     Recipients, comma-separated or repeated. A recipient with its own
-                      stored webhook is sent there directly; others go to the default inbox
-  -f, --from <name>   Sender name (default: GROK_BOT_FROM, USER/USERNAME, or grokbot-send)
-  -h, --help          Show this help
+  -t, --to <bots>       Recipients, comma-separated or repeated. A recipient with its own
+                        stored webhook is sent there directly; others go to the default inbox
+  -f, --from <name>     Sender name (default: GROK_BOT_FROM, USER/USERNAME, or grokbot-send)
+  --set-mise-env [bot]  Write the effective environment variables to mise.local.toml
+                        (default bot: ${DEFAULT_BOT_KEY})
+  -h, --help            Show this help
 
 Environment:
   GROK_BOT_WEBHOOK_URL       Default inbox webhook URL (falls back to Bun secrets)
   GROK_BOT_WEBHOOK_ENDPOINT  Same as GROK_BOT_WEBHOOK_URL
   GROK_BOT_WEBHOOK_TOKEN     Default inbox bearer token (falls back to Bun secrets)
+  GROK_BOT_<BOT>_WEBHOOK_URL    Direct webhook URL for <BOT>
+  GROK_BOT_<BOT>_WEBHOOK_TOKEN  Direct webhook bearer token for <BOT>
   GROK_BOT_FROM              Default sender name
 
 Bun secrets:
   ${ENDPOINT_SECRET}, ${TOKEN_SECRET}
       Default inbox, seeded from ${CREDENTIALS_ENTRY}
   ${secretNamesForBot("<bot>").endpoint}, ${secretNamesForBot("<bot>").token}
-      Direct webhook for <bot>, seeded from key/grok-bot/<bot> (env overrides do not apply)
+      Direct webhook for <bot>, seeded from key/grok-bot/<bot>
 `;
+
+function normalizeSetMiseEnv(argv) {
+  const normalized = [];
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === "--set-mise-env") {
+      const next = argv[i + 1];
+      if (next != null && !next.startsWith("-")) {
+        normalized.push(`${arg}=${argv[++i]}`);
+      } else {
+        normalized.push(`${arg}=${DEFAULT_BOT_KEY}`);
+      }
+      continue;
+    }
+    normalized.push(arg);
+  }
+  return normalized;
+}
 
 export function parseArgs(argv) {
   const { values, positionals } = parseArgsUtil({
-    args: argv,
+    args: normalizeSetMiseEnv(argv),
     allowPositionals: true,
     options: {
       from: { type: "string", short: "f" },
       help: { type: "boolean", short: "h" },
+      "set-mise-env": { type: "string" },
       to: { type: "string", short: "t", multiple: true },
     },
   });
@@ -76,15 +112,28 @@ export function parseArgs(argv) {
     .flatMap(value => value.split(","))
     .map(value => value.trim())
     .filter(Boolean);
-  return { from: values.from, help: false, messageParts: positionals, to };
+  return {
+    from: values.from,
+    help: false,
+    messageParts: positionals,
+    setMiseEnv: values["set-mise-env"] ?? null,
+    to,
+  };
+}
+
+export async function getBotCredentials(botKey = DEFAULT_BOT_KEY, env = process.env, options = {}) {
+  const key = botKey.toLowerCase();
+  const { endpoint, token } = secretNamesForBot(key);
+  const envNames = envNamesForBot(key);
+  const resolveOptions = { env, ...options };
+  const entry = key === DEFAULT_BOT_KEY ? CREDENTIALS_ENTRY : `${GROKBOT_ENTRY_PREFIX}/${key}`;
+  const endpointValue = await resolveWebhookSecret(endpoint, envNames.endpoints, resolveOptions, entry);
+  const tokenValue = await resolveWebhookSecret(token, [envNames.token], resolveOptions, entry);
+  return { endpoint: endpointValue.trim(), token: tokenValue.trim() };
 }
 
 export async function getCredentials(env = process.env, options = {}) {
-  const { endpoint, token } = secretNamesForBot();
-  const resolveOptions = { env, ...options };
-  const endpointValue = await resolveWebhookSecret(endpoint, ENDPOINT_ENV_VARS, resolveOptions);
-  const tokenValue = await resolveWebhookSecret(token, TOKEN_ENV_VARS, resolveOptions);
-  return { endpoint: endpointValue.trim(), token: tokenValue.trim() };
+  return await getBotCredentials(DEFAULT_BOT_KEY, env, options);
 }
 
 /**
@@ -92,11 +141,13 @@ export async function getCredentials(env = process.env, options = {}) {
  * Never prompts, so an unknown recipient falls back to the default inbox.
  */
 export async function findBotCredentials(botKey, options = {}) {
-  const { endpoint, token } = secretNamesForBot(botKey);
+  const key = botKey.toLowerCase();
+  const { endpoint, token } = secretNamesForBot(key);
+  const envNames = envNamesForBot(key);
   const resolveOptions = { ...options, isTTY: false };
   const [endpointValue, tokenValue] = await Promise.all([
-    readStoredSecret(endpoint, resolveOptions),
-    readStoredSecret(token, resolveOptions),
+    readStoredSecret(endpoint, envNames.endpoints, resolveOptions),
+    readStoredSecret(token, [envNames.token], resolveOptions),
   ]);
   return endpointValue && tokenValue ? { endpoint: endpointValue, token: tokenValue } : null;
 }
@@ -124,22 +175,22 @@ export async function resolveRoutes(targets, options = {}) {
   return [...groups.values()];
 }
 
-async function readStoredSecret(secretName, options) {
+async function readStoredSecret(secretName, envVarNames, options) {
   try {
-    return (await resolveSecret(secretName, [], options)).trim();
+    return (await resolveSecret(secretName, envVarNames, options)).trim();
   } catch (error) {
     if (error?.message?.startsWith(`Missing secret "${secretName}"`)) return null;
     throw error;
   }
 }
 
-async function resolveWebhookSecret(secretName, envVarNames, options) {
+async function resolveWebhookSecret(secretName, envVarNames, options, entry) {
   try {
     return await resolveSecret(secretName, envVarNames, options);
   } catch (error) {
     if (!error?.message?.startsWith(`Missing secret "${secretName}"`)) throw error;
     throw new Error(
-      `${error.message}\nRun \`bun run ev-secrets\` to seed it from gopass entry ${CREDENTIALS_ENTRY}`,
+      `${error.message}\nRun \`bun run ev-secrets\` to seed it from gopass entry ${entry}`,
     );
   }
 }
@@ -164,6 +215,7 @@ export async function run(argv, {
   fetchImpl = fetch,
   output = process.stdout,
   readInput = readStdin,
+  miseSet = setMiseEnv,
   secretOptions = {},
 } = {}) {
   const args = parseArgs(argv);
@@ -171,11 +223,21 @@ export async function run(argv, {
     await output.write(USAGE);
     return;
   }
+  if (args.setMiseEnv != null) {
+    const botKey = args.setMiseEnv || DEFAULT_BOT_KEY;
+    const credentials = await getBotCredentials(botKey, env, secretOptions);
+    const names = envNamesForBot(botKey);
+    await miseSet({
+      [names.endpoints[0]]: credentials.endpoint,
+      [names.token]: credentials.token,
+    });
+    return;
+  }
   const message = (args.messageParts.length ? args.messageParts.join(" ") : await readInput()).trim();
   if (!message) throw new Error("Message is empty; pass it as arguments or pipe it on stdin");
   const from = (args.from ?? env.GROK_BOT_FROM ?? env.USER ?? env.USERNAME ?? "grokbot-send").trim();
   if (!from) throw new Error("Sender name cannot be empty");
-  const routes = await resolveRoutes(args.to, secretOptions);
+  const routes = await resolveRoutes(args.to, { env, ...secretOptions });
   const delivered = [];
   const failures = [];
   for (const route of routes) {

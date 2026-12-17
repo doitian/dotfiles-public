@@ -216,3 +216,26 @@ test("getOpenAICredentials asks for the OpenCode key only when the endpoint is O
     }),
   ).rejects.toThrow("OPENCODE_API_KEY");
 });
+
+import { openAIEnvVars } from "../src/lib/mise.js";
+
+test("openAIEnvVars chooses the API key variable from the endpoint", () => {
+  expect(openAIEnvVars({
+    apiKey: "sk-openai",
+    baseURL: "https://api.openai.com/v1",
+    model: "gpt-5",
+  })).toEqual({
+    OPENAI_BASE_URL: "https://api.openai.com/v1",
+    OPENAI_API_KEY: "sk-openai",
+    OPENAI_DEFAULT_MODEL: "gpt-5",
+  });
+  expect(openAIEnvVars({
+    apiKey: "sk-opencode",
+    baseURL: "https://opencode.ai/zen/v1",
+    model: "zen-1",
+  })).toEqual({
+    OPENAI_BASE_URL: "https://opencode.ai/zen/v1",
+    OPENCODE_API_KEY: "sk-opencode",
+    OPENAI_DEFAULT_MODEL: "zen-1",
+  });
+});

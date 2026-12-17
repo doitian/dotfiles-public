@@ -9,6 +9,7 @@ import { resolveThinking, thinkingHelp } from "./lib/ai-thinking.js";
 import { isPowerShell } from "./lib/env.js";
 import { readStdin } from "./lib/io.js";
 import { OpenAI, runOneshot } from "./lib/openai.js";
+import { openAIEnvVars, setMiseEnv as writeMiseEnv } from "./lib/mise.js";
 import { getOpenAICredentials } from "./lib/secrets.js";
 
 const USAGE = `Usage: ai-shell [options] [user prompt...]
@@ -19,6 +20,7 @@ Options:
   -f, --file <path>    Prepend file contents to the user message (- for stdin)
   -m, --model <name>   Override OpenAI model
 ${thinkingHelp("low")}
+  --set-mise-env       Write the effective OpenAI environment variables to mise.local.toml
   -h, --help           Show this help
 `;
 
@@ -31,6 +33,7 @@ function parseArgs() {
       file: { type: "string", short: "f" },
       help: { type: "boolean", short: "h" },
       model: { type: "string", short: "m" },
+      "set-mise-env": { type: "boolean" },
       thinking: { type: "string" },
     },
   });
@@ -41,6 +44,7 @@ function parseArgs() {
   return {
     file: values.file ?? null,
     model: values.model ?? null,
+    setMiseEnv: values["set-mise-env"],
     thinking: resolveThinking(values.thinking, "low"),
     prompt: positionals.join(" ").trim(),
   };
@@ -82,7 +86,11 @@ function formatContext(osInfo) {
 }
 
 async function main() {
-  const { file, model: cliModel, thinking, prompt: argsPrompt } = parseArgs();
+  const { file, model: cliModel, thinking, prompt: argsPrompt, setMiseEnv } = parseArgs();
+  if (setMiseEnv) {
+    await writeMiseEnv(openAIEnvVars(await getOpenAICredentials()));
+    return;
+  }
 
   const fileContent = await loadFileContent(file);
   const stdinText = file !== "-" && (file || !argsPrompt) && !process.stdin.isTTY

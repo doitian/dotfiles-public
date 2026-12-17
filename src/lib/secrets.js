@@ -55,13 +55,23 @@ export async function resolveSecret(
   );
 }
 
-export async function getPushoverCredentials(app) {
+export const DEFAULT_PUSHOVER_APP = "agent";
+
+export function pushoverEnvNames(app) {
   const appUpperCase = app.toUpperCase().replaceAll("-", "_");
-  const userKey = await getSecret("pushover-user-key", "PUSHOVER_USER_KEY");
-  const appToken = await getSecret(
+  return {
+    userKey: "PUSHOVER_USER_KEY",
+    appToken: `PUSHOVER_${appUpperCase}_TOKEN`,
+  };
+}
+
+export async function getPushoverCredentials(app, options = {}) {
+  const names = pushoverEnvNames(app);
+  const userKey = await resolveSecret("pushover-user-key", [names.userKey], options);
+  const appToken = await resolveSecret(
     `pushover-${app}-token`,
-    `PUSHOVER_${appUpperCase}_TOKEN`,
-    "PUSHOVER_APP_TOKEN",
+    [names.appToken, "PUSHOVER_APP_TOKEN"],
+    options,
   );
   return { userKey, appToken };
 }

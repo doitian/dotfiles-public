@@ -3,7 +3,12 @@
  * Send Pushover notification using agent app token (PUSHOVER_AGENT_TOKEN).
  * Same CLI as pushover-send but uses different token.
  */
-import { getPushoverCredentials } from "./lib/secrets.js";
+import { setMiseEnv } from "./lib/mise.js";
+import {
+  DEFAULT_PUSHOVER_APP,
+  getPushoverCredentials,
+  pushoverEnvNames,
+} from "./lib/secrets.js";
 import { send } from "./lib/pushover.js";
 
 function usage(code = 0) {
@@ -13,6 +18,8 @@ function usage(code = 0) {
 Options:
   -t, --title <title>       Notification title
   -p, --priority <priority> Priority, default: 0, low to high: -2~2
+  --set-mise-env [app]      Write the effective environment variables to mise.local.toml
+                            (default app: ${DEFAULT_PUSHOVER_APP})
   -h, --help                Show this help message
 `);
   process.exit(code);
@@ -21,6 +28,7 @@ Options:
 let title = "";
 let priority = "";
 let message = "";
+let setMiseEnvApp = null;
 const argv = process.argv.slice(2);
 
 for (let i = 0; i < argv.length; i++) {
@@ -39,6 +47,16 @@ for (let i = 0; i < argv.length; i++) {
     continue;
   }
   if (arg === "-h" || arg === "--help") usage(0);
+  if (arg === "--set-mise-env" || arg.startsWith("--set-mise-env=")) {
+    if (arg.includes("=")) {
+      setMiseEnvApp = arg.slice("--set-mise-env=".length) || DEFAULT_PUSHOVER_APP;
+    } else {
+      const next = argv[i + 1];
+      setMiseEnvApp =
+        next != null && !next.startsWith("-") ? argv[++i] : DEFAULT_PUSHOVER_APP;
+    }
+    continue;
+  }
   if (arg.startsWith("-")) {
     console.error(`Unknown option: ${arg}`);
     usage(1);
@@ -47,7 +65,7 @@ for (let i = 0; i < argv.length; i++) {
   break;
 }
 
-if (!message) {
+if (setMiseEnvApp == null && !message) {
   console.error("Error: message is required");
   usage(1);
 }
@@ -57,6 +75,15 @@ if (title) form.title = title;
 if (priority) form.priority = priority;
 
 (async () => {
+  if (setMiseEnvApp != null) {
+    const { userKey, appToken } = await getPushoverCredentials(setMiseEnvApp);
+    const names = pushoverEnvNames(setMiseEnvApp);
+    await setMiseEnv({
+      [names.userKey]: userKey,
+      [names.appToken]: appToken,
+    });
+    return;
+  }
   const creds = await getPushoverCredentials("agent");
   await send(form, creds);
 })().catch((err) => {

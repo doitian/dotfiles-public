@@ -10,6 +10,7 @@ import {
   thinkingHelp,
 } from "./lib/ai-thinking.js";
 import { OpenAI } from "./lib/openai.js";
+import { openAIEnvVars, setMiseEnv as writeMiseEnv } from "./lib/mise.js";
 import { getOpenAICredentials } from "./lib/secrets.js";
 
 const USAGE = `Usage: git-mgen [options]
@@ -18,6 +19,7 @@ Generate a git commit message from staged changes.
 
 Options:
 ${thinkingHelp("none")}
+  --set-mise-env       Write the effective OpenAI environment variables to mise.local.toml
   -h, --help           Show this help
 `;
 
@@ -25,6 +27,7 @@ function parseArgs() {
   const { values } = parseArgsUtil({
     options: {
       help: { type: "boolean", short: "h" },
+      "set-mise-env": { type: "boolean" },
       thinking: { type: "string" },
     },
   });
@@ -32,7 +35,10 @@ function parseArgs() {
     console.log(USAGE.trim());
     process.exit(0);
   }
-  return { thinking: resolveThinking(values.thinking, "none") };
+  return {
+    setMiseEnv: values["set-mise-env"],
+    thinking: resolveThinking(values.thinking, "none"),
+  };
 }
 
 const SYSTEM_PROMPT = `Use the output of \`git diff --staged\` to generate the commit message.
@@ -50,8 +56,13 @@ const SYSTEM_PROMPT = `Use the output of \`git diff --staged\` to generate the c
 Respond with ONLY the commit message (subject, blank line, body, and optional further paragraphs). No extra commentary.`;
 
 async function main() {
-  const { thinking } = parseArgs();
-  const { apiKey, baseURL, model } = await getOpenAICredentials();
+  const { thinking, setMiseEnv } = parseArgs();
+  const credentials = await getOpenAICredentials();
+  if (setMiseEnv) {
+    await writeMiseEnv(openAIEnvVars(credentials));
+    return;
+  }
+  const { apiKey, baseURL, model } = credentials;
   const client = new OpenAI({ apiKey, baseURL });
 
   run(client, model, thinking).catch((err) => {

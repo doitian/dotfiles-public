@@ -339,3 +339,71 @@ test("run surfaces secret store failures instead of quietly using the default in
   }).catch(cause => cause);
   expect(error.message).toBe("keychain locked");
 });
+
+import { envNamesForBot, parseArgs } from "../src/grokbot-send.js";
+
+test("parseArgs supports --set-mise-env with optional bot key", () => {
+  expect(parseArgs(["--set-mise-env"])).toMatchObject({ setMiseEnv: "webhook-inbox" });
+  expect(parseArgs(["--set-mise-env", "herdr"])).toMatchObject({ setMiseEnv: "herdr" });
+  expect(parseArgs(["--set-mise-env=herdr"])).toMatchObject({ setMiseEnv: "herdr" });
+});
+
+test("envNamesForBot keeps default names and keys other bots by name", () => {
+  expect(envNamesForBot()).toEqual({
+    endpoints: ["GROK_BOT_WEBHOOK_URL", "GROK_BOT_WEBHOOK_ENDPOINT"],
+    token: "GROK_BOT_WEBHOOK_TOKEN",
+  });
+  expect(envNamesForBot("herdr")).toEqual({
+    endpoints: ["GROK_BOT_HERDR_WEBHOOK_URL", "GROK_BOT_HERDR_WEBHOOK_ENDPOINT"],
+    token: "GROK_BOT_HERDR_WEBHOOK_TOKEN",
+  });
+});
+
+test("run --set-mise-env defaults to webhook-inbox and writes mise env", async () => {
+  const calls = [];
+  await run(["--set-mise-env"], {
+    env: {},
+    secretOptions: { isTTY: false, store: storedCredentials() },
+    readInput: async () => { throw new Error("stdin should not be read"); },
+    miseSet: async vars => { calls.push(vars); },
+  });
+  expect(calls).toEqual([{
+    GROK_BOT_WEBHOOK_URL: "https://example.test/stored",
+    GROK_BOT_WEBHOOK_TOKEN: "stored-key",
+  }]);
+});
+
+test("run --set-mise-env selects a named bot", async () => {
+  const calls = [];
+  const store = memoryStore({
+    "grokbot-herdr-webhook-url": "https://herdr.test/webhook",
+    "grokbot-herdr-webhook-token": "herdr-key",
+  });
+  await run(["--set-mise-env", "herdr"], {
+    env: {},
+    secretOptions: { isTTY: false, store },
+    readInput: async () => { throw new Error("stdin should not be read"); },
+    miseSet: async vars => { calls.push(vars); },
+  });
+  expect(calls).toEqual([{
+    GROK_BOT_HERDR_WEBHOOK_URL: "https://herdr.test/webhook",
+    GROK_BOT_HERDR_WEBHOOK_TOKEN: "herdr-key",
+  }]);
+});
+
+test("run sends a named bot directly from its environment without reading secrets", async () => {
+  const { calls, fetchImpl } = recordingFetch();
+  await run(["-t", "Herdr", "hello"], {
+    env: {
+      GROK_BOT_FROM: "queue",
+      GROK_BOT_HERDR_WEBHOOK_URL: "https://herdr.test/env",
+      GROK_BOT_HERDR_WEBHOOK_TOKEN: "env-key",
+    },
+    fetchImpl,
+    secretOptions: { isTTY: false, store: { async get() { throw new Error("keystore read"); } } },
+    readInput: async () => { throw new Error("stdin should not be read"); },
+  });
+  expect(calls).toHaveLength(1);
+  expect(calls[0][0]).toBe("https://herdr.test/env");
+  expect(calls[0][1].headers.Authorization).toBe("Bearer env-key");
+});
