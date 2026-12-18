@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { agentArgv, agentHcArgs, buildMessage, classifyCheck, deleteRemoteBranch, evaluate, launchTerminals, nameSpace, readyNote, reviewData, statusOf, trustClaudeFolder } from "../ai/skills/herdr-orchestrator/scripts/flow.mjs";
 
 const SKILL = join(import.meta.dir, "../ai/skills/herdr-orchestrator");
@@ -532,7 +532,7 @@ test("trustClaudeFolder records Claude's folder-trust answer without touching th
     expect(saved.projects[realpathSync(dir)].hasTrustDialogAccepted).toBe(true);
     expect(saved.projects["/elsewhere"]).toEqual({ hasTrustDialogAccepted: true, allowedTools: ["Bash"] });
     expect(saved.other).toBe(1);
-    expect(statSync(cfg).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") expect(statSync(cfg).mode & 0o777).toBe(0o600);
 
     // A second launch of the same worktree rewrites nothing, so an already trusted folder keeps its own fields.
     saved.projects[realpathSync(dir)].allowedTools = ["Edit"];
@@ -569,7 +569,7 @@ test("launched agents suppress hc's automatic notes while keeping reports and sp
   expect(agentHcArgs({ slug: "item", worktree: "/w", space: null }, "worker", "item")).not.toContain("herdr.space=null");
 });
 
-test("flow launch passes --no-notify to hc for worker and reviewer agents", () => {
+test("flow launch passes --no-notify to hc for worker and reviewer agents", async () => {
   const runtime = process.execPath;
   const dir = mkdtempSync(join(tmpdir(), "herdr-orchestrator-launch-"));
   try {
@@ -583,11 +583,17 @@ test("flow launch passes --no-notify to hc for worker and reviewer agents", () =
     const taskFile = join(dir, "task.md");
     writeFileSync(taskFile, "Do the task\n");
     const capture = join(dir, "hc-args.txt");
-    const fakeHc = join(dir, "hc");
-    writeFileSync(fakeHc, `#!/bin/sh\nprintf 'CALL\\n%s\\n' "$*" >> "$CAPTURE"\necho '{"address":"t9"}'\n`, { mode: 0o755 });
-    const fakeGh = join(dir, "gh");
-    writeFileSync(fakeGh, `#!/bin/sh\necho '{"number":7,"url":"https://github.com/o/r/pull/7","state":"OPEN","headRefOid":"abcdef1234567890"}'\n`, { mode: 0o755 });
-    const env = { ...process.env, HC_TERMINAL_ID: "t9", CAPTURE: capture, PATH: `${dir}:${process.env.PATH}` };
+    const suffix = process.platform === "win32" ? ".exe" : "";
+    const compiled = join(dir, `command${suffix}`);
+    const build = await Bun.build({
+      entrypoints: [join(import.meta.dir, "fixtures/herdr-flow-command.js")],
+      compile: { outfile: compiled },
+    });
+    expect(build.success).toBe(true);
+    for (const name of ["hc", "gh"]) copyFileSync(compiled, join(dir, name + suffix));
+    const env = { ...process.env, HC_TERMINAL_ID: "t9", CAPTURE: capture };
+    const pathKey = Object.keys(env).find((key) => key.toUpperCase() === "PATH") ?? "PATH";
+    env[pathKey] = dir + delimiter + (env[pathKey] ?? "");
     const launch = (role, extra = []) => spawnSync(runtime, [join(SKILL, "scripts/flow.mjs"), "launch", "item", "--role", role,
       "--agent", "pi", "--model", "p/m", ...extra], { cwd: dir, encoding: "utf8", env });
 
@@ -604,7 +610,7 @@ test("flow launch passes --no-notify to hc for worker and reviewer agents", () =
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
-});
+}, 30000);
 
 test("launch needs an orchestrator even with a separate user terminal", () => {
   expect(() => launchTerminals(undefined, "t5")).toThrow("HC_TERMINAL_ID");

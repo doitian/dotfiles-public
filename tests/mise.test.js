@@ -94,21 +94,17 @@ test("long-running package tasks emit OSC progress", () => {
     "g:add:gh:all",
     "g:add:pi:all",
     "g:claude:ce:enable",
-    "g:claude:plannotator:enable",
     "g:opencode:ce:enable",
     "g:pi:ce:enable",
-    "g:pi:plannotator:enable",
     "p:claude:ce:enable",
-    "p:claude:plannotator:enable",
     "p:opencode:ce:enable",
     "p:pi:ce:enable",
-    "p:pi:plannotator:enable",
   ]) {
     for (const command of [tasks[name].run].flat()) {
       expect(command, name).toMatch(/^osc-progress( \d+\/\d+)? /);
     }
   }
-  for (const name of ["g:add:bun:all", "g:add:pi:all", "g:claude:ce:enable", "g:claude:plannotator:enable", "p:claude:ce:enable", "p:claude:plannotator:enable"]) {
+  for (const name of ["g:add:bun:all", "g:add:pi:all", "g:claude:ce:enable", "p:claude:ce:enable"]) {
     const commands = [tasks[name].run].flat();
     commands.forEach((command, index) => {
       expect(command, name).toMatch(new RegExp(`^osc-progress ${index + 1}/${commands.length} `));
@@ -176,28 +172,6 @@ test("pi plugin removal is project-scoped", async () => {
   await run("run", "p:pi:ce:disable");
   expect(await Bun.file(join(sandbox.project, "pi-args.json")).json())
     .toEqual(["remove", "-l", "git:github.com/EveryInc/compound-engineering-plugin"]);
-});
-
-test("pi plannotator installation and removal are global", async () => {
-  await sandbox.linkScript("osc-progress", "");
-  await sandbox.recordCommand("pi");
-  await run("run", "g:pi:plannotator:enable");
-  expect(await Bun.file(join(sandbox.project, "pi-args.json")).json())
-    .toEqual(["install", "npm:@plannotator/pi-extension"]);
-  await run("run", "g:pi:plannotator:disable");
-  expect(await Bun.file(join(sandbox.project, "pi-args.json")).json())
-    .toEqual(["remove", "npm:@plannotator/pi-extension"]);
-});
-
-test("pi plannotator installation and removal are project-scoped", async () => {
-  await sandbox.linkScript("osc-progress", "");
-  await sandbox.recordCommand("pi");
-  await run("run", "p:pi:plannotator:enable");
-  expect(await Bun.file(join(sandbox.project, "pi-args.json")).json())
-    .toEqual(["install", "-l", "npm:@plannotator/pi-extension"]);
-  await run("run", "p:pi:plannotator:disable");
-  expect(await Bun.file(join(sandbox.project, "pi-args.json")).json())
-    .toEqual(["remove", "-l", "npm:@plannotator/pi-extension"]);
 });
 
 test("g:mcp forwards valid arguments", async () => {
