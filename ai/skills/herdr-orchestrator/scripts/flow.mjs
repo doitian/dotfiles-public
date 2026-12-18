@@ -159,7 +159,7 @@ function agentGitAccess(worktree, remote, base) {
   const error = (plain.stderr || plain.stdout).trim().split(/\r?\n/).slice(0, 2).join(' ') || `exit ${plain.code}`;
   const sock = process.env.SSH_AUTH_SOCK;
   if (sock && probe([`SSH_AUTH_SOCK=${sock}`]).code === 0) {
-    return { ok: false, error, sshAuthSock: sock, note: `the worker is told to run git with SSH_AUTH_SOCK=${sock}; export it from a login profile and restart hc's core to fix this for every agent` };
+    return { ok: false, error, sshAuthSock: sock, note: `the worker is told to run git with SSH_AUTH_SOCK=${sock}; run \`hc server restart --fresh\` from a terminal outside Herdr where \`ssh-add -l\` works to fix this for every agent` };
   }
   return { ok: false, error, note: `a program started by hc can't reach ${remote} with git, so the worker can't push: fix that before launching it` };
 }
@@ -177,7 +177,12 @@ function cmdNew(opts, repo) {
   if (review.mode === 'online' && !review.reviewers.length) die('--review online needs --reviewer LOGIN');
 
   const base = opts.base || defaultBranch(repo.main, remote);
-  must(['git', '-C', repo.main, 'fetch', remote, base], { timeout: 300 });
+  const fetched = run(['git', '-C', repo.main, 'fetch', remote, base], { timeout: 300 });
+  if (fetched.code !== 0) {
+    const why = (fetched.stderr || fetched.stdout).trim();
+    const auth = /permission denied|authentication failed|could not read from remote/i.test(why);
+    die(`git -C ${repo.main} fetch ${remote} ${base} failed: ${why}${auth ? '\nif git works in the user\'s shell, this environment has the wrong SSH_AUTH_SOCK: run with SSH_AUTH_SOCK=<working socket>, or run `hc server restart --fresh` from that shell' : ''}`, 1);
+  }
   if (run(['git', '-C', repo.main, 'show-ref', '--verify', '--quiet', `refs/heads/${branch}`]).code === 0) {
     die(`branch ${branch} already exists here; pick a new name`, 1);
   }

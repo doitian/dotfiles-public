@@ -1,3 +1,7 @@
+if [[ -z "${SSH_AUTH_SOCK:-}" || "$SSH_AUTH_SOCK" == /var/run/com.apple.launchd.* ]] && [[ -S "$HOME/.gnupg/S.gpg-agent.ssh" ]]; then
+  export SSH_AUTH_SOCK="$HOME/.gnupg/S.gpg-agent.ssh"
+fi
+
 # Outside the guard: shells started by tmux or nested shells inherit the first shell's tty.
 if [[ "$OSTYPE" == "linux"* && -z "${DISPLAY:-}" && -z "${WAYLAND_DISPLAY:-}" ]]; then
   if [[ -n "${TTY:-}" ]]; then

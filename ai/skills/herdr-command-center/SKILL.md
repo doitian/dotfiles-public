@@ -49,13 +49,18 @@ the user names another for the orchestrator. Don't ask for it. Start it so it ca
 
 ```sh
 hc run --bg --json --name herdr-orch --outlive-parent --cwd "$PWD" -- \
-  claude --permission-mode auto --model opus \
+  env SSH_AUTH_SOCK="$SSH_AUTH_SOCK" claude --permission-mode auto --model opus \
   "You are the orchestrator for the command center at $HC_TERMINAL_ID. Read ~/.agents/skills/herdr-orchestrator/SKILL.md and ~/.agents/skills/herdr-orchestrator/references/command-center.md and follow them. You may start worker and reviewer agents. Pass --user-terminal $HC_TERMINAL_ID on every worker launch. Wait for work items from the command center."
 ```
 
 Keep the message in double quotes so the shell fills in your own address for `$HC_TERMINAL_ID`. Check
 `first_message.sent` in the output. If it is false, `hc read herdr-orch` and get it past whatever it shows (a trust
 dialog) before you send the first message with `hc send`; don't resend blindly.
+
+The `env SSH_AUTH_SOCK="$SSH_AUTH_SOCK"` prefix is part of the launch: `hc run` gives the terminal hc's environment,
+not this shell's, and the orchestrator needs your SSH agent to fetch, push and tell its workers which socket to use.
+If `ssh-add -l` lists no identity in your shell either, tell the user: without a working SSH agent the orchestrator
+can't fetch or push to an SSH remote.
 
 `--outlive-parent` keeps the orchestrator, and so every item, running if this session ends. Tell the user in one line
 that it started: its address, agent and model. If they haven't given you any work yet, ask what to start on.

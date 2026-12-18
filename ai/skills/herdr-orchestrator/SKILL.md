@@ -74,9 +74,10 @@ flow new --branch <branch> --review online --reviewer <login>
 ```
 
 This fetches the base, adds the worktree at `<worktrees.directory>/<repo>/<branch>` (Herdr's own layout, default
-`~/.herdr/worktrees`) on a new branch from `<remote>/<base>`, and runs `git-wta --setup <base repo> .` in it. Setup
-can take a while: run it through `hc run --timeout 1800 env SSH_AUTH_SOCK="$SSH_AUTH_SOCK" bun ... new ...` if your
-shell tool would block on it. It refuses a branch that already exists locally or on the remote. If setup fails, the
+`~/.herdr/worktrees`) on a new branch from `<remote>/<base>`, and runs `git-wta --setup <base repo> .` in it. The
+worktree is made from the local clone at `--repo` (the current folder by default), and the worker starts inside it;
+it never clones the repository. Setup can take a while: run it through
+`hc run --timeout 1800 env SSH_AUTH_SOCK="$SSH_AUTH_SOCK" bun ... new ...` if your shell tool would block on it. It refuses a branch that already exists locally or on the remote. If setup fails, the
 worktree stays: show the user the output.
 
 It opens no Herdr space yet: the item's first agent does, in step 3. Don't make a space, tab or shell for the item
@@ -91,9 +92,13 @@ worker which agent to use.
   `note` to the user once: the lasting fix is theirs.
 - `ok: false` without it: the worker won't be able to push. Tell the user before you launch it.
 
-When `new` itself can't fetch over SSH but `gh` works (a rejected key), tell the user: fixing the key is theirs. If they
-agree to go over HTTPS until then, set these for every `flow` command, and put them in the worker's task for its git
-commands: `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=url.https://github.com/.insteadOf GIT_CONFIG_VALUE_0=git@github.com:`.
+When `new` itself can't fetch over SSH but `gh` works, check your own agent first: `ssh-add -l` must list a key for
+your `$SSH_AUTH_SOCK`, since a command center or hc may have started you with the wrong socket. If it lists none, ask
+the command center for its working `SSH_AUTH_SOCK` and put `SSH_AUTH_SOCK=<sock>` in front of git and every `flow`
+command, or tell the user to run `hc server restart --fresh` from a terminal where `ssh-add -l` works. Only when your
+socket has a key and the remote still rejects it is fixing the key the user's. If they agree to go over HTTPS until
+then, set these for every `flow` command, and put them in the worker's task for its git commands:
+`GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=url.https://github.com/.insteadOf GIT_CONFIG_VALUE_0=git@github.com:`.
 
 ## 3. Start the worker
 

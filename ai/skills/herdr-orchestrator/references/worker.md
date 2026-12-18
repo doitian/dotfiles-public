@@ -11,8 +11,9 @@ theirs to decide (see "When you need the user"). Don't hold the work back waitin
 
 ## Where
 
-- This folder is your own git worktree, on branch `{{BRANCH}}`, made from `{{REMOTE}}/{{BASE}}` and already set up.
-  Work only here. Don't switch branches, and don't touch `{{BASE}}` or the main checkout at `{{REPO}}`.
+- This folder (`{{WORKTREE}}`) is your own git worktree, on branch `{{BRANCH}}`, made from `{{REMOTE}}/{{BASE}}` and
+  already set up. Work only here: don't clone the repository or make another checkout. Don't switch branches, and don't
+  touch `{{BASE}}` or the main checkout at `{{REPO}}`.
 {{#SSH_AUTH_SOCK}}
 - This terminal doesn't have the SSH agent that git needs for `{{REMOTE}}`. Put `SSH_AUTH_SOCK={{SSH_AUTH_SOCK}}` in
   front of every git command that talks to it (`fetch`, `pull`, `push`), as in
