@@ -629,9 +629,6 @@ test("the reference briefs fill completely from what launch knows", () => {
   expect(worker).toContain('hc send t9 "item: Need user action:');
   expect(worker).toContain('hc send t9 "PR opened:');
   expect(worker).not.toContain("Waiting on the user");
-  expect(worker).not.toContain("SSH_AUTH_SOCK");
-  expect(buildMessage(template, { ...vars, SSH_AUTH_SOCK: "/tmp/agent.sock" }, "THE-TASK"))
-    .toContain("SSH_AUTH_SOCK=/tmp/agent.sock");
 
   const routed = { ...vars, ...launchTerminals("t9", "t12y") };
   const delegated = buildMessage(template, routed, "THE-TASK");

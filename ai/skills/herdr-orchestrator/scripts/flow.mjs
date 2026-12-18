@@ -148,20 +148,14 @@ function defaultBranch(main, remote) {
   return branch;
 }
 
-// An agent runs with hc's environment, not this shell's: an SSH agent that only an interactive profile exports
-// (.zshrc) is missing there, and the worker's `git push` fails. When this shell's agent is the fix, the worker's
-// brief names it.
+// An agent runs with hc's environment, not this shell's: if hc can't reach the remote with git there, the worker's
+// `git push` will fail.
 function agentGitAccess(worktree, remote, base) {
-  const probe = (env = []) => run(['hc', 'exec', '--cwd', worktree, '--timeout', '60', ...env.flatMap((e) => ['--env', e]),
+  const r = run(['hc', 'exec', '--cwd', worktree, '--timeout', '60',
     '--', 'git', 'ls-remote', '--exit-code', '--heads', remote, base], { timeout: 90 });
-  const plain = probe();
-  if (plain.code === 0) return { ok: true };
-  const error = (plain.stderr || plain.stdout).trim().split(/\r?\n/).slice(0, 2).join(' ') || `exit ${plain.code}`;
-  const sock = process.env.SSH_AUTH_SOCK;
-  if (sock && probe([`SSH_AUTH_SOCK=${sock}`]).code === 0) {
-    return { ok: false, error, sshAuthSock: sock, note: `the worker is told to run git with SSH_AUTH_SOCK=${sock}; run \`hc server restart --fresh\` from a terminal outside Herdr where \`ssh-add -l\` works to fix this for every agent` };
-  }
-  return { ok: false, error, note: `a program started by hc can't reach ${remote} with git, so the worker can't push: fix that before launching it` };
+  if (r.code === 0) return { ok: true };
+  const error = (r.stderr || r.stdout).trim().split(/\r?\n/).slice(0, 2).join(' ') || `exit ${r.code}`;
+  return { ok: false, error, note: `a program started by hc can't reach ${remote} with git, so the worker can't push: fix hc's environment (hc exec -- ssh-add -l) before launching it` };
 }
 
 function cmdNew(opts, repo) {
@@ -181,7 +175,7 @@ function cmdNew(opts, repo) {
   if (fetched.code !== 0) {
     const why = (fetched.stderr || fetched.stdout).trim();
     const auth = /permission denied|authentication failed|could not read from remote/i.test(why);
-    die(`git -C ${repo.main} fetch ${remote} ${base} failed: ${why}${auth ? '\nif git works in the user\'s shell, this environment has the wrong SSH_AUTH_SOCK: run with SSH_AUTH_SOCK=<working socket>, or run `hc server restart --fresh` from that shell' : ''}`, 1);
+    die(`git -C ${repo.main} fetch ${remote} ${base} failed: ${why}${auth ? '\nif git works in the user\'s shell, hc\'s environment has no working SSH agent: fix the login shell hc reads (e.g. ~/.zshenv) and run `hc server restart --fresh`' : ''}`, 1);
   }
   if (run(['git', '-C', repo.main, 'show-ref', '--verify', '--quiet', `refs/heads/${branch}`]).code === 0) {
     die(`branch ${branch} already exists here; pick a new name`, 1);
@@ -327,13 +321,13 @@ function cmdLaunch(opts, repo) {
   const template = readFileSync(opts.messageFile ?? new URL(`${role}.md`, REFERENCES), 'utf8');
   const message = buildMessage(template, {
     SLUG: state.slug, BRANCH: state.branch, BASE: state.base, REMOTE: state.remote, WORKTREE: state.worktree, REPO: state.repo,
-    ...terminals, PR: state.pr?.number, PR_URL: state.pr?.url, HEAD: state.pr?.head, SSH_AUTH_SOCK: state.agentGit?.sshAuthSock,
+    ...terminals, PR: state.pr?.number, PR_URL: state.pr?.url, HEAD: state.pr?.head,
   }, task);
   const warnings = [];
   if (role === 'worker' && !message.includes(terminals.ORCH)) {
     warnings.push(`the message never names you (${terminals.ORCH}), so the worker won't report: pass the task with --task-file to wrap it in references/worker.md`);
   }
-  if (role === 'worker' && state.agentGit?.ok === false && !state.agentGit.sshAuthSock) warnings.push(state.agentGit.note);
+  if (role === 'worker' && state.agentGit?.ok === false) warnings.push(state.agentGit.note);
 
   const mode = opts.mode ?? (opts.agent === 'claude' ? 'auto' : undefined);
   const argv = agentArgv({ agent: opts.agent, model: opts.model, mode, args: opts.args, template: opts.template }, message);
