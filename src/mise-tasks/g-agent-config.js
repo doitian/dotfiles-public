@@ -46,8 +46,9 @@ function isBlank(value) {
 }
 
 /**
- * Raise Pi's thinking level, and give it a default provider and model when neither is configured.
- * `force` replaces a configured pair with the default one.
+ * Raise Pi's thinking level, enable codemode by default, and give it a default provider and model
+ * when neither is configured. `force` replaces a configured pair and default tool list with the
+ * defaults.
  */
 async function patchPi({ force = false } = {}) {
   const path = join(home(), ".pi/agent/settings.json");
@@ -56,6 +57,20 @@ async function patchPi({ force = false } = {}) {
   let changed = false;
   if (settings.defaultThinkingLevel !== "high") {
     settings.defaultThinkingLevel = "high";
+    changed = true;
+  }
+  const defaultTools = Array.isArray(settings.defaultTools) ? settings.defaultTools : [];
+  const nextDefaultTools = force
+    ? ["+codemode"]
+    : defaultTools.includes("+codemode")
+      ? defaultTools
+      : [...defaultTools, "+codemode"];
+  if (
+    !Array.isArray(settings.defaultTools) ||
+    settings.defaultTools.length !== nextDefaultTools.length ||
+    settings.defaultTools.some((tool, index) => tool !== nextDefaultTools[index])
+  ) {
+    settings.defaultTools = nextDefaultTools;
     changed = true;
   }
   if (force || (isBlank(settings.defaultProvider) && isBlank(settings.defaultModel))) {

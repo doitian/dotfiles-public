@@ -82,6 +82,7 @@ test("patchAgents creates missing configs of installed agents", async () => {
     defaultThinkingLevel: "high",
     defaultProvider: "radius",
     defaultModel: "deepseek-v4.1-flash",
+    defaultTools: ["+codemode"],
   });
   expect(await Bun.file(join(home, ".pi/agent/advisor.json")).json()).toEqual({
     advisor: "radius/gpt-6.2-sol",
@@ -140,6 +141,7 @@ test("patchAgents fills in pi's default provider and model only when both are un
     defaultThinkingLevel: "high",
     defaultProvider: "radius",
     defaultModel: "deepseek-v4.1-flash",
+    defaultTools: ["+codemode"],
   });
 
   for (const configured of [
@@ -149,8 +151,26 @@ test("patchAgents fills in pi's default provider and model only when both are un
   ]) {
     await Bun.write(path, JSON.stringify(configured));
     await patchAgents(whichOf(["pi"]));
-    expect(await Bun.file(path).json()).toEqual({ ...configured, defaultThinkingLevel: "high" });
+    expect(await Bun.file(path).json()).toEqual({
+      ...configured,
+      defaultThinkingLevel: "high",
+      defaultTools: ["+codemode"],
+    });
   }
+});
+
+test("patchAgents adds codemode to pi's default tools without dropping the others", async () => {
+  const path = join(home, ".pi/agent/settings.json");
+  await mkdir(dirname(path), { recursive: true });
+
+  await Bun.write(path, JSON.stringify({ defaultTools: ["+grep", "-write"] }));
+  await patchAgents(whichOf(["pi"]));
+  expect(await Bun.file(path).json()).toEqual({
+    defaultThinkingLevel: "high",
+    defaultProvider: "radius",
+    defaultModel: "deepseek-v4.1-flash",
+    defaultTools: ["+grep", "-write", "+codemode"],
+  });
 });
 
 test("an Aliyun endpoint gives pi the qwen4-max catalog entry", async () => {
@@ -187,6 +207,7 @@ test("an Aliyun endpoint gives pi the qwen4-max catalog entry", async () => {
     theme: "light",
     defaultThinkingLevel: "high",
     defaultModel: "qwen3.8-max",
+    defaultTools: ["+codemode"],
   });
 
   const written = await Bun.file(settingsPath).text();
@@ -344,6 +365,7 @@ test("patchAgents keeps existing settings and is idempotent", async () => {
     defaultThinkingLevel: "high",
     defaultProvider: "radius",
     defaultModel: "deepseek-v4.1-flash",
+    defaultTools: ["+codemode"],
     theme: "dark",
   };
   await settings.write(JSON.stringify(kept));
@@ -366,7 +388,12 @@ test("patchAgents --force overwrites configured values with the defaults", async
 
   await Bun.write(
     piSettings,
-    JSON.stringify({ defaultThinkingLevel: "low", defaultProvider: "openai", defaultModel: "gpt-5" }),
+    JSON.stringify({
+      defaultThinkingLevel: "low",
+      defaultProvider: "openai",
+      defaultModel: "gpt-5",
+      defaultTools: ["read", "bash"],
+    }),
   );
   await Bun.write(
     advisorPath,
@@ -384,6 +411,7 @@ test("patchAgents --force overwrites configured values with the defaults", async
       defaultThinkingLevel: "high",
       defaultProvider: "radius",
       defaultModel: "deepseek-v4.1-flash",
+      defaultTools: ["+codemode"],
     });
     expect(await Bun.file(advisorPath).json()).toEqual({
       advisor: "radius/gpt-6.2-sol",
