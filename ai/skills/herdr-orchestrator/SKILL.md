@@ -115,10 +115,13 @@ The **user terminal** is where the worker asks for user action and gets the answ
 including replacements. For a command center, use its latest ID, not yours. In a custom message, use
 `{{USER_TERMINAL}}` for those requests and `{{ORCH}}` for reports.
 
-`launch` starts the agent with `hc run --bg` in the worktree, named `<slug>`, labeled `flow.item=<slug>`, with
-`--outlive-parent` so the work survives your session. The agent's own terminal is the first tab of the item's Herdr
-space, which is named after the slug and opens without taking focus; the reviewer gets the next tab. Each agent gets
-what it needs to run unattended in a new worktree: Claude Code `--permission-mode auto` unless you pass `--mode`,
+`launch` starts the agent with `hc run --bg --no-notify` in the worktree, named `<slug>`, labeled `flow.item=<slug>`,
+with `--outlive-parent` so the work survives your session. `--no-notify` keeps hc's own automatic notes out of your
+input, so an agent retrying the same error cannot flood you with duplicate messages; its `hc send` reports still
+arrive, and `hc wait --children any` still returns when it stops, blocks, errors or exits. The agent's own terminal is
+the first tab of the item's Herdr space, which is named after the slug and opens without taking focus; the reviewer
+gets the next tab. Each agent gets what it needs to run unattended in a new worktree: Claude Code
+`--permission-mode auto` unless you pass `--mode`,
 and its worktree written into `~/.claude.json` as trusted, since Claude's folder-trust dialog has no flag and would
 hold the first message; pi `--approve`, which trusts the folder, unless you pass `--arg --no-approve`; codex
 `--no-daemon`. Use `--arg` for other flags (repeatable). The worker must be able to commit, push, and run `gh`
@@ -139,8 +142,12 @@ decision. Keep other items moving.
 Repeat until the verdict is `merged`, `closed`, or something needs the user:
 
 1. Wait without polling: `hc wait --children any` returns on the next report or state change from the worker or
-   reviewer. It also returns with `reason: timeout` after a few minutes of nothing: wait again. While nobody is
-   working (CI running, waiting on a bot), run a watcher and wait on it instead:
+   reviewer, and its `children` list includes any child that already stopped, such as one that errored while you were
+   busy. It also returns with `reason: timeout` after a few minutes of nothing: act once on any child there whose
+   `status` is `blocked` or `error` or that has exited, and skip one you already handled until its state changes.
+   Otherwise, a timeout is only a check-in: check `flow status` only for a verdict that needs the user (`blocked`,
+   `ready`, `merged`, `closed`), not to resend a fix or start another review while that round is still in flight; wait
+   again. While nobody is working (CI running, waiting on a bot), run a watcher and wait on it instead:
 
    ```sh
    hc run --bg --rm --name <slug>-w -- bun <abs path to flow.mjs> watch <slug> --repo <repo> --interval 60
@@ -159,9 +166,9 @@ Repeat until the verdict is `merged`, `closed`, or something needs the user:
 | Verdict | Do |
 |---|---|
 | `no_pr` | With `worker_busy` in `waiting`: wait. With `no_pr` in `problems`, the worker stopped without opening a PR: read its screen (`hc read <slug> --lines 80`) and tell it what's missing. With neither, the worker hasn't said what it is doing: wait once more, then read its screen. |
-| `wait` | Look at `waiting`. `needs_review`: start the review, or ask for a re-review (below). `ci_pending`, `mergeable_unknown`, `worker_busy`: wait. |
-| `fix` | Send every item of `problems` to the worker in one message (below), then wait. |
-| `blocked` | Read `needsUser`. `worker_blocked`: it is asking for a permission or a decision: read its screen and ask the user; don't press keys for them. `worker_error`: read its screen. When the cause has passed (a dropped connection, a rate limit) and it isn't already retrying, `hc send <slug> "Continue."` once; ask the user if it errors again. `protected`: branch protection needs something like a human approval; tell the user. |
+| `wait` | Look at `waiting`. `needs_review`: start the review, or ask for a re-review (below), unless a reviewer for this head is already working or stopped in `error` (see Reviewer terminal errors). `ci_pending`, `mergeable_unknown`, `worker_busy`: wait. |
+| `fix` | Send every item of `problems` to the worker in one message (below), then wait. Don't resend the same problems until the worker reports or the head changes. |
+| `blocked` | Read `needsUser`. `worker_blocked`: it is asking for a permission or a decision: read its screen and ask the user; don't press keys for them. `worker_error`: read its screen. If the cause can pass (a dropped connection, a rate limit) and it isn't already retrying, `hc send <slug> "Continue."` once, then tell the user if it errors again; if it won't clear on retry (a content-policy rejection, a bad credential), don't retry: tell the user. `protected`: branch protection needs something like a human approval; tell the user. |
 | `ready` | The review passed and the PR can be merged, but the merge is the user's call. Send them the PR URL and wait for a yes (skip that only when the merge policy is "when ready"). Then merge, step 5. |
 | `merged` | Clean up (step 6). |
 | `closed` | Ask the user whether to abandon the item, then step 6 with `--abandon`. |
@@ -201,9 +208,13 @@ The PR must be reviewed on its current head before it can be `ready`.
   - A review whose findings were all in its body has no threads to resolve, so a decline of those leaves `status`
     at `fix` with `review_changes`. Once the worker has reported on them, ask for the same-head re-review. Don't
     send them to the worker a second time.
-  - The reviewer is gone (`hc get <slug>-rv` says `finished` or finds nothing): `hc send` can't reach it, so launch a
-    new one as above. It reviews the whole head and knows only the task, so first add what was decided since to the
-    task and pass it with `--task-file`.
+- **Reviewer terminal errors.** This applies to a first review too, not only a re-review. If the reviewer is gone
+  (`hc get <slug>-rv` says `finished` or finds nothing) or stopped in `error`: read its screen
+  (`hc read <slug>-rv --lines 80`). If it is gone, launch a new one as above. For an error, if the cause can pass
+  (a dropped connection, a rate limit) and it isn't already retrying, send it `Continue.` once; if it won't clear on
+  retry (a content-policy rejection, a bad credential), don't retry: tell the user. Tell the user if it errors again
+  after one `Continue.`. A new reviewer reviews the whole head and knows only the task, so first add what was decided
+  since to the task and pass it with `--task-file`.
 - **Online review.** Trigger the bot if it needs it, once per round. Its review counts once it has posted
   anything on the PR. If it never reviews pushes after its first review, its open threads still gate the merge,
   but don't wait on a re-review it won't give.
@@ -262,7 +273,9 @@ reverts it with new commits.
 
 Each item has its own slug, worktree, space and agents, so items can run side by side in one loop. One
 `hc wait --children any` covers every item's worker, reviewer and watcher. When it returns, find the item from the
-sender (`<slug>`, `<slug>-rv` or `<slug>-w`, as in `<hc from="t12 <slug>-rv">`), run
+sender (`<slug>`, `<slug>-rv` or `<slug>-w`, as in `<hc from="t12 <slug>-rv">`), or from the `terminal` address in
+`flow list` when it is a state change or exit rather than a report. If that child has stopped, blocked or errored, act
+on it first: a worker follows the `blocked` row, and a reviewer follows Reviewer terminal errors. Then run
 `flow status <slug> --repo <path>` for it, act on the verdict, then wait again. Keep the other items moving while one
 waits on the user.
 

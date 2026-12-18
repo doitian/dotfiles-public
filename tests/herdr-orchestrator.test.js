@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { agentArgv, buildMessage, classifyCheck, deleteRemoteBranch, evaluate, launchTerminals, nameSpace, readyNote, reviewData, statusOf, trustClaudeFolder } from "../ai/skills/herdr-orchestrator/scripts/flow.mjs";
+import { agentArgv, agentHcArgs, buildMessage, classifyCheck, deleteRemoteBranch, evaluate, launchTerminals, nameSpace, readyNote, reviewData, statusOf, trustClaudeFolder } from "../ai/skills/herdr-orchestrator/scripts/flow.mjs";
 
 const SKILL = join(import.meta.dir, "../ai/skills/herdr-orchestrator");
 
@@ -553,6 +553,54 @@ test("trustClaudeFolder records Claude's folder-trust answer without touching th
     expect(trustClaudeFolder(dir, link)).toBeNull();
     expect(lstatSync(link).isSymbolicLink()).toBe(true);
     expect(JSON.parse(readFileSync(target, "utf8")).projects[realpathSync(dir)].hasTrustDialogAccepted).toBe(true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("launched agents suppress hc's automatic notes while keeping reports and space labels", () => {
+  const state = { slug: "item", worktree: "/w", space: "sp1" };
+  const args = agentHcArgs(state, "reviewer", "item-rv");
+  expect(args).toEqual([
+    "run", "--bg", "--json", "--no-notify", "--name", "item-rv", "--cwd", "/w",
+    "--label", "flow.item=item", "--label", "flow.role=reviewer", "--label", "herdr.space=sp1",
+    "--outlive-parent",
+  ]);
+  expect(agentHcArgs({ slug: "item", worktree: "/w", space: null }, "worker", "item")).not.toContain("herdr.space=null");
+});
+
+test("flow launch passes --no-notify to hc for worker and reviewer agents", () => {
+  const runtime = process.execPath;
+  const dir = mkdtempSync(join(tmpdir(), "herdr-orchestrator-launch-"));
+  try {
+    spawnSync("git", ["-C", dir, "init", "-b", "main"], { encoding: "utf8" });
+    const stateDir = join(dir, ".git", "herdr-flow");
+    mkdirSync(stateDir, { recursive: true });
+    writeFileSync(join(stateDir, "item.json"), JSON.stringify({
+      slug: "item", branch: "b-1", base: "main", remote: "origin", repo: dir, worktree: dir,
+      review: { mode: "agent", reviewers: [] }, space: null, pr: null, terminals: {},
+    }));
+    const taskFile = join(dir, "task.md");
+    writeFileSync(taskFile, "Do the task\n");
+    const capture = join(dir, "hc-args.txt");
+    const fakeHc = join(dir, "hc");
+    writeFileSync(fakeHc, `#!/bin/sh\nprintf 'CALL\\n%s\\n' "$*" >> "$CAPTURE"\necho '{"address":"t9"}'\n`, { mode: 0o755 });
+    const fakeGh = join(dir, "gh");
+    writeFileSync(fakeGh, `#!/bin/sh\necho '{"number":7,"url":"https://github.com/o/r/pull/7","state":"OPEN","headRefOid":"abcdef1234567890"}'\n`, { mode: 0o755 });
+    const env = { ...process.env, HC_TERMINAL_ID: "t9", CAPTURE: capture, PATH: `${dir}:${process.env.PATH}` };
+    const launch = (role, extra = []) => spawnSync(runtime, [join(SKILL, "scripts/flow.mjs"), "launch", "item", "--role", role,
+      "--agent", "pi", "--model", "p/m", ...extra], { cwd: dir, encoding: "utf8", env });
+
+    expect(launch("worker", ["--task-file", taskFile]).status).toBe(0);
+    expect(launch("reviewer").status).toBe(0);
+    const calls = readFileSync(capture, "utf8").trim().split("\n").filter((line) => line.startsWith("run "));
+    expect(calls).toHaveLength(2);
+    for (const [call, name, role] of [[calls[0], "item", "worker"], [calls[1], "item-rv", "reviewer"]]) {
+      expect(call).toStartWith(`run --bg --json --no-notify --name ${name} `);
+      expect(call).toContain("flow.item=item");
+      expect(call).toContain(`flow.role=${role}`);
+      expect(call).toContain("--outlive-parent");
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

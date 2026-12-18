@@ -283,6 +283,15 @@ export function launchTerminals(orch, userTerminal = orch) {
   return { ORCH: orch, USER_TERMINAL: userTerminal, NOTIFY_ORCH: userTerminal === orch ? null : orch };
 }
 
+export function agentHcArgs(state, role, name) {
+  const args = ['run', '--bg', '--json', '--no-notify', '--name', name, '--cwd', state.worktree,
+    '--label', `flow.item=${state.slug}`, '--label', `flow.role=${role}`];
+  if (state.space) args.push('--label', `herdr.space=${state.space}`);
+  // The worker holds the work and the reviewer its context: both keep running if this orchestrator's session ends.
+  args.push('--outlive-parent');
+  return args;
+}
+
 // {{NAME}} becomes its value; a {{#NAME}}...{{/NAME}} block stays only when NAME has one. {{TASK}} goes in last and
 // as it is, so braces in the task's own text are never read as placeholders.
 export function buildMessage(template, vars, task) {
@@ -328,11 +337,7 @@ function cmdLaunch(opts, repo) {
     const untrusted = trustClaudeFolder(state.worktree);
     if (untrusted) warnings.push(`${untrusted}: its first message waits behind Claude Code's folder-trust question; the user answers it on its screen (on 2.1.345: \`hc keys ${name} down enter\`)`);
   }
-  const hcArgs = ['run', '--bg', '--json', '--name', name, '--cwd', state.worktree,
-    '--label', `flow.item=${state.slug}`, '--label', `flow.role=${role}`];
-  if (state.space) hcArgs.push('--label', `herdr.space=${state.space}`);
-  // The worker holds the work and the reviewer its context: both keep running if this orchestrator's session ends.
-  hcArgs.push('--outlive-parent');
+  const hcArgs = agentHcArgs(state, role, name);
   const opensSpace = state.space && !findSpace(state.space);
   const out = json(['hc', ...hcArgs, '--', ...argv], { timeout: 120 });
   state.terminals[role] = out.address ?? name;
