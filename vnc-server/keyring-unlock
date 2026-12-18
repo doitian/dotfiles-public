@@ -1,0 +1,328 @@
+#!/usr/bin/env bash
+# Make the KWallet secret service usable from a terminal without a desktop session.
+#
+# Bun.secrets, libsecret and `secret-tool` need org.freedesktop.secrets on the session bus.
+# On a headless shell nothing owns that name, and both kwalletd6 and ksecretd need a Qt
+# platform, so this starts them against the iPad desktop's X server and answers the
+# wallet password prompt through it.
+set -euo pipefail
+umask 077
+
+runtime_dir="${XDG_RUNTIME_DIR:?A systemd user session is required}"
+vnc_runtime="$runtime_dir/ipad-vnc"
+state_dir="$runtime_dir/keyring-unlock"
+unit_prefix='keyring-unlock'
+display="${KEYRING_DISPLAY:-:1}"
+xauthority="${KEYRING_XAUTHORITY:-$vnc_runtime/Xauthority}"
+wait_seconds="${KEYRING_WAIT:-60}"
+probe_service='me.iany.keyring-unlock'
+probe_name='probe'
+password_source='prompt'
+gopass_entry=''
+mode='unlock'
+typed_password=false
+
+usage() {
+    cat <<'EOF'
+Usage: keyring-unlock [options]
+
+Unlock the KWallet secret service for SSH and herd-core terminals, using the
+iPad VNC desktop (display :1) to answer the password prompt.
+
+Options:
+  --status              Report state only. Exit 0 when unlocked, 1 when locked,
+                        2 when no secret service is running.
+  --password-stdin      Read the wallet password from stdin instead of prompting.
+  --gopass <entry>      Read the wallet password from gopass.
+  --screen              Never read a password here; wait for it to be typed on
+                        the VNC desktop.
+  --wait <seconds>      Unlock timeout (default 60, or $KEYRING_WAIT).
+  --display <name>      X display showing the prompt (default :1).
+  --xauthority <path>   X authority file for that display.
+  --stop                Stop the secret service this script started.
+  -h, --help            Show this message.
+EOF
+}
+
+die() { echo "$*" >&2; exit 1; }
+
+require_tools() {
+    local tool
+    for tool in "$@"; do
+        command -v "$tool" >/dev/null 2>&1 || die "Missing $tool; install it first."
+    done
+}
+
+bus_address="${DBUS_SESSION_BUS_ADDRESS:-unix:path=$runtime_dir/bus}"
+export DBUS_SESSION_BUS_ADDRESS="$bus_address"
+export DISPLAY="$display"
+export XAUTHORITY="$xauthority"
+
+while (( $# )); do
+    case "$1" in
+        --status) mode='status' ;;
+        --stop) mode='stop' ;;
+        --password-stdin) password_source='stdin' ;;
+        --gopass) gopass_entry="${2:?--gopass needs an entry name}"; password_source='gopass'; shift ;;
+        --screen) password_source='screen' ;;
+        --wait) wait_seconds="${2:?--wait needs a number of seconds}"; shift ;;
+        --display) display="${2:?--display needs a display name}"; shift; export DISPLAY="$display" ;;
+        --xauthority) xauthority="${2:?--xauthority needs a path}"; shift; export XAUTHORITY="$xauthority" ;;
+        -h|--help) usage; exit 0 ;;
+        *) usage >&2; exit 1 ;;
+    esac
+    shift
+done
+
+[[ "$wait_seconds" =~ ^[1-9][0-9]*$ ]] || die '--wait must be a positive number of seconds.'
+
+has_secret_service() {
+    dbus-send --session --print-reply --dest=org.freedesktop.DBus \
+        /org/freedesktop/DBus org.freedesktop.DBus.NameHasOwner \
+        string:org.freedesktop.secrets 2>/dev/null | grep -q 'boolean true'
+}
+
+has_wallet_daemon() {
+    dbus-send --session --print-reply --dest=org.freedesktop.DBus \
+        /org/freedesktop/DBus org.freedesktop.DBus.NameHasOwner \
+        string:org.kde.kwalletd6 2>/dev/null | grep -q 'boolean true'
+}
+
+collection_path() {
+    busctl --user call org.freedesktop.secrets /org/freedesktop/secrets \
+        org.freedesktop.Secret.Service ReadAlias s default 2>/dev/null \
+        | awk '{print $NF}' | tr -d '"'
+}
+
+wallet_locked() {
+    local collection
+    collection="$(collection_path)"
+    if [[ -z "$collection" || "$collection" == '/' ]]; then
+        return 0
+    fi
+    busctl --user get-property org.freedesktop.secrets "$collection" \
+        org.freedesktop.Secret.Collection Locked 2>/dev/null | grep -q 'b true'
+}
+
+prompt_window() {
+    xdotool search --onlyvisible --classname ksecretd 2>/dev/null | head -1 || true
+}
+
+dismiss_prompt() {
+    local window
+    window="$(prompt_window)"
+    [[ -n "$window" ]] || return 0
+    xdotool windowactivate --sync "$window" 2>/dev/null || true
+    xdotool key --clearmodifiers Escape 2>/dev/null || true
+}
+
+report_status() {
+    if ! has_secret_service; then
+        echo 'secret service: not running'
+        return 2
+    fi
+    if wallet_locked; then
+        echo "secret service: running, $(collection_path) locked"
+        return 1
+    fi
+    echo "secret service: running, $(collection_path) unlocked"
+    return 0
+}
+
+# One transient unit per daemon: the user manager restarts nothing, keeps logs in the
+# journal, and stops both without guessing at PIDs.
+start_daemon() {
+    systemd-run --user --quiet --collect --unit="$unit_prefix-$1" \
+        --setenv="DISPLAY=$display" --setenv="XAUTHORITY=$xauthority" \
+        --setenv="DBUS_SESSION_BUS_ADDRESS=$bus_address" \
+        "$1"
+}
+
+start_services() {
+    local attempt
+    mkdir -p -m 700 "$state_dir"
+    if ! has_wallet_daemon; then
+        start_daemon kwalletd6
+    fi
+    if ! has_secret_service; then
+        start_daemon ksecretd
+    fi
+    for (( attempt = 0; attempt < 50; attempt++ )); do
+        if has_secret_service && has_wallet_daemon; then
+            return 0
+        fi
+        sleep 0.2
+    done
+    die "The secret service did not start; log with: journalctl --user -u $unit_prefix-ksecretd"
+}
+
+stop_services() {
+    local attempt
+    systemctl --user stop "$unit_prefix-kwalletd6" "$unit_prefix-ksecretd" 2>/dev/null || true
+    for (( attempt = 0; attempt < 25; attempt++ )); do
+        has_secret_service || { echo 'Secret service stopped; the wallet relocks on next use.'; return 0; }
+        sleep 0.2
+    done
+    echo 'A secret service this script did not start still owns org.freedesktop.secrets.' >&2
+    exit 1
+}
+
+# The password lives only in this variable: not in argv, not on disk, not in a log.
+supplied_password=''
+read_password() {
+    case "$password_source" in
+        gopass)
+            supplied_password="$(gopass show -o "$gopass_entry")" || die "gopass entry $gopass_entry is unreadable."
+            ;;
+        stdin)
+            IFS= read -r supplied_password || true
+            ;;
+        prompt)
+            [[ -t 0 ]] || return 0
+            IFS= read -rs -p 'kdewallet password: ' supplied_password || true
+            echo >&2
+            ;;
+        screen)
+            return 0
+            ;;
+    esac
+    [[ -n "$supplied_password" ]] || die 'No wallet password was provided; refusing to guess.'
+    [[ "$supplied_password" != *[[:cntrl:]]* ]] ||
+        die 'The wallet password contains control characters; give it without a newline.'
+}
+
+# Typing follows focus, so a focus check runs before the keystrokes and again before
+# Return. Losing the prompt mid-typing can still leave part of the password in another
+# window, but Return is never sent after it, so nothing is executed there.
+prompt_has_focus() {
+    local window="$1"
+    xdotool getwindowgeometry "$window" >/dev/null 2>&1 || return 1
+    [[ "$(xdotool getwindowfocus 2>/dev/null)" == "$window" ]]
+}
+
+answer_prompt() {
+    local window="$1"
+    if [[ -z "$supplied_password" ]]; then
+        echo "Enter the kdewallet password on display $display within ${wait_seconds}s."
+        return 0
+    fi
+    xdotool windowactivate --sync "$window"
+    sleep 0.3
+    prompt_has_focus "$window" ||
+        die "Refusing to type: the wallet prompt $window is gone or unfocused on $display."
+    printf '%s' "$supplied_password" | xdotool type --delay 15 --file -
+    prompt_has_focus "$window" ||
+        die "The wallet prompt lost focus while typing, so Return was not sent. Check $display for stray input."
+    xdotool key --clearmodifiers Return
+    supplied_password=''
+    typed_password=true
+}
+
+settle_store() {
+    local pid attempt
+    [[ -e "$state_dir/store.pid" ]] || return 0
+    pid="$(cat "$state_dir/store.pid")"
+    for (( attempt = 0; attempt < 25; attempt++ )); do
+        kill -0 "$pid" 2>/dev/null || break
+        sleep 0.2
+    done
+    kill "$pid" 2>/dev/null || true
+    rm -f "$state_dir/store.pid"
+}
+
+wait_for_unlock() {
+    local deadline=$(( SECONDS + wait_seconds ))
+    while (( SECONDS < deadline )); do
+        if ! wallet_locked; then
+            return 0
+        fi
+        sleep 0.5
+    done
+    return 1
+}
+
+trigger_prompt() {
+    local window deadline=$(( SECONDS + 20 ))
+    window="$(prompt_window)"
+    if [[ -z "$window" ]]; then
+        timeout "$(( wait_seconds + 20 ))" secret-tool store \
+            --label='keyring-unlock' "$probe_service" "$probe_name" <<<'unlock' >/dev/null 2>&1 &
+        echo "$!" > "$state_dir/store.pid"
+    fi
+    while (( SECONDS < deadline )); do
+        window="$(prompt_window)"
+        if [[ -n "$window" ]]; then
+            echo "$window"
+            return 0
+        fi
+        sleep 0.2
+    done
+    die 'The wallet password prompt never appeared on display '"$display"'.'
+}
+
+finish() {
+    local status=$?
+    if [[ -e "$state_dir/store.pid" ]]; then
+        kill "$(cat "$state_dir/store.pid")" 2>/dev/null || true
+        rm -f "$state_dir/store.pid"
+    fi
+    if (( status == 0 )); then
+        secret-tool clear "$probe_service" "$probe_name" 2>/dev/null || true
+    fi
+    exit "$status"
+}
+trap finish EXIT
+
+case "$mode" in
+    status)
+        set +e
+        report_status
+        exit $?
+        ;;
+    stop)
+        require_tools busctl dbus-send
+        stop_services
+        exit 0
+        ;;
+esac
+
+require_tools busctl dbus-send kwalletd6 ksecretd secret-tool xdotool
+if [[ "$password_source" == 'gopass' ]]; then
+    require_tools gopass
+fi
+
+if has_secret_service && ! wallet_locked; then
+    echo "Keyring already unlocked: $(collection_path)"
+    exit 0
+fi
+
+if [[ ! -r "$xauthority" ]]; then
+    die "No X authority at $xauthority; start the iPad desktop with: systemctl --user start ipad-vnc"
+fi
+if ! xdotool getdisplaygeometry >/dev/null 2>&1; then
+    die "Display $display is unreachable; is ipad-vnc.service running?"
+fi
+
+dismiss_prompt
+start_services
+wallet_locked || { echo "Keyring unlocked: $(collection_path)"; exit 0; }
+if [[ "$(collection_path)" == '/' ]]; then
+    die 'There is no default KWallet collection; create one with kwalletmanager on the desktop.'
+fi
+
+read_password
+window="$(trigger_prompt)"
+answer_prompt "$window"
+
+if wait_for_unlock; then
+    settle_store
+    echo "Keyring unlocked: $(collection_path)"
+    echo 'Bun.secrets and secret-tool now work from this and other SSH or herd-core shells.'
+    exit 0
+fi
+
+dismiss_prompt
+if $typed_password; then
+    die "Timed out after ${wait_seconds}s with the wallet still locked. The password was rejected or mistyped."
+fi
+die "Timed out after ${wait_seconds}s with the wallet still locked; the password was not entered on display ${display}."

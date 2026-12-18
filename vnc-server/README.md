@@ -25,6 +25,7 @@ All VNC files live in `~/.dotfiles/repos/public/vnc-server/`:
 - `ipad-vnc-resolution`: restores the iPad resolution when no viewers remain.
 - `ipad-vnc-tmux`: moves tmux servers out of the service cgroup so restarts do not kill them.
 - `ipad-vnc.service`: systemd user service.
+- `keyring-unlock`: unlocks the KWallet secret service for SSH and herd-core shells.
 - `setup-ipad-vnc.sh`: installation and link/copy management.
 - `teardown-ipad-vnc.sh`: removal of the service, links, and firewall rule.
 
@@ -196,6 +197,43 @@ it does not receive the SDDM wallet key and cannot unlock automatically.
 `kwalletd6` still starts on demand for older KWallet clients. A local desktop
 that also runs `ksecretd` is a second daemon on the same wallet files; stop one
 before unlocking the wallet from the other.
+
+Shells from SSH, tmux, and herd-core see the systemd user bus instead, where
+nothing owns `org.freedesktop.secrets`, so `Bun.secrets` and `secret-tool` fail
+with `The name is not activatable`. `keyring-unlock` starts `kwalletd6` and
+`ksecretd` on that bus with the VNC display, `:1`, and its X authority, because
+both daemons need a Qt platform and the wallet password prompt has to appear
+somewhere. Once the wallet is open, the daemons keep it open on the shared bus,
+so every other SSH or herd-core shell works without repeating this:
+
+```sh
+vnc-server/keyring-unlock                      # prompts here, types into the :1 prompt
+vnc-server/keyring-unlock --gopass key/kdewallet
+vnc-server/keyring-unlock --screen             # type the password on the iPad desktop
+vnc-server/keyring-unlock --status             # exit 0 unlocked, 1 locked, 2 no service
+vnc-server/keyring-unlock --stop               # kills the daemons, relocking the wallet
+```
+
+The unlock state lives in those two daemons, so it ends at `--stop`, at logout,
+or when the VNC service restarts. A desktop session unlocks the same wallet files
+through PAM at login instead, which is why this is only needed without one.
+
+They run as the transient units `keyring-unlock-kwalletd6` and
+`keyring-unlock-ksecretd`, so they outlive the shell that started them and log
+to the user journal. A failed run leaves both running, which makes a retry
+immediate; `--stop` removes them. The password is read without echo and typed
+into the prompt over X, never through argv or a file, and Return is withheld
+unless the prompt still holds focus — but that typing is visible to other
+clients of the display, so keep the VNC password and the LAN restriction in
+place. A wallet that does not exist yet has to be created with a wallet manager
+first; the script only unlocks one, and reports the missing collection instead of
+typing into KWallet's creation wizard.
+
+These units are the second daemon the private-bus keyring must not race: while
+they hold `kdewallet` open, do not unlock the same wallet from the VNC session,
+and stop them before working in the other. While they are up but locked, a
+secret request from a shell prompts on `:1` and waits there instead of failing
+fast, so a stalled script usually means an unanswered prompt on the iPad.
 
 ### tmux
 
