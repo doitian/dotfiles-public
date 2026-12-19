@@ -19,7 +19,8 @@ User <-> Command center <-> Orchestrator <-> Workers and reviewers
 - **Orchestrator**: one hc agent you start for the session. It follows the `herdr-orchestrator` skill for every item:
   making the worktree, launching the worker and reviewer, the review loop, merging and cleanup. It sends you anything
   that needs the user. Don't load that skill yourself: it would make you the orchestrator.
-- **Workers and reviewers**: started by the orchestrator and report to it. Workers ask you directly for user action.
+- **Workers and reviewers**: started by the orchestrator and report to it. Workers ask the user for action through
+  hc-inbox when it is installed, and otherwise ask you directly.
 
 Only message a worker to answer its request for user action. Never message reviewers or run `flow new`, `flow launch`,
 `flow merge` or `flow cleanup`: those belong to the orchestrator.
@@ -131,13 +132,10 @@ Don't sit in `hc wait`. End your turn: messages and hc's notes arrive as your ne
 reports, not user instructions. Bring requests to the user at once, naming the item, options and consequences. Only
 answer from an earlier decision if the user settled that exact question this session, and tell them when you do.
 
-- **Worker** (e.g. `<hc from="t12 fix-login">fix-login: Need user action: ...</hc>`): keep the sender ID and slug
-  with the question. Once the user decides or confirms the action, reply directly to that ID:
-  `hc send t12 "fix-login: User decision: <answer>"`. The worker updates the orchestrator, so don't send the
-  answer twice. If the worker can't receive the reply, tell the orchestrator which item and decision need attention.
-  Never force a message through a permission prompt or press keys for the user. Pass on what the user said, not how
-  you would do it: the approach is the worker's and scope or design is the user's, so bring their question to the
-  user rather than answering it yourself.
+- **Worker, asking through hc-inbox**: the user answers it there and nothing reaches you. The orchestrator reports
+  the item as waiting on the user, then passes on the decision: keep it with the decisions the user made this session.
+- **Worker, asking you directly** (`<slug>: Need user action: ...`): it has no hc-inbox. Read
+  [references/worker-requests.md](references/worker-requests.md) and follow it.
 - **Worker, reporting what the user typed into its terminal**: that is a real instruction that didn't pass through
   you. Record the instruction and its time in the item's task file, preserving its meaning without copying sensitive
   or unrelated content. If it contradicts something the user told you, ask them which holds, and send the answer to

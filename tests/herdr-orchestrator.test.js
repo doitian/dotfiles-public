@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { agentArgv, agentHcArgs, buildMessage, classifyCheck, deleteRemoteBranch, evaluate, launchTerminals, nameSpace, readyNote, reviewData, statusOf, trustClaudeFolder } from "../ai/skills/herdr-orchestrator/scripts/flow.mjs";
@@ -594,14 +594,32 @@ test("flow launch passes --no-notify to hc for worker and reviewer agents", asyn
     const env = { ...process.env, HC_TERMINAL_ID: "t9", CAPTURE: capture };
     const pathKey = Object.keys(env).find((key) => key.toUpperCase() === "PATH") ?? "PATH";
     env[pathKey] = dir + delimiter + (env[pathKey] ?? "");
-    const launch = (role, extra = []) => spawnSync(runtime, [join(SKILL, "scripts/flow.mjs"), "launch", "item", "--role", role,
-      "--agent", "pi", "--model", "p/m", ...extra], { cwd: dir, encoding: "utf8", env });
+    const launch = (role, extra = [], more = {}) => spawnSync(runtime, [join(SKILL, "scripts/flow.mjs"), "launch", "item", "--role", role,
+      "--agent", "pi", "--model", "p/m", ...extra], { cwd: dir, encoding: "utf8", env: { ...env, ...more } });
+
+    const fallbackFile = join(stateDir, "item.user-terminal.md");
+    const badMessage = join(dir, "bad.md");
+    writeFileSync(badMessage, "{{UNKNOWN}}");
+    expect(launch("worker", ["--message-file", badMessage]).status).not.toBe(0);
+    expect(existsSync(fallbackFile)).toBe(false);
+
+    expect(launch("worker", ["--task-file", taskFile], { HC_FAIL: "1" }).status).not.toBe(0);
+    expect(existsSync(fallbackFile)).toBe(false);
 
     expect(launch("worker", ["--task-file", taskFile]).status).toBe(0);
+    const named = readFileSync(capture, "utf8").match(/`([^`]*item\.user-terminal\.md)`/)?.[1];
+    expect(named).toBeDefined();
+    const fallback = readFileSync(named, "utf8");
+    expect(fallback).toContain('hc send t9 "item: Need user action:');
+
+    expect(launch("worker", ["--message-file", badMessage, "--user-terminal", "t12"]).status).not.toBe(0);
+    expect(launch("worker", ["--task-file", taskFile, "--user-terminal", "t12"], { HC_FAIL: "1" }).status).not.toBe(0);
+    expect(readFileSync(fallbackFile, "utf8")).toBe(fallback);
+    expect(readdirSync(stateDir).filter((f) => f.endsWith(".tmp"))).toEqual([]);
     expect(launch("reviewer").status).toBe(0);
     const calls = readFileSync(capture, "utf8").trim().split("\n").filter((line) => line.startsWith("run "));
-    expect(calls).toHaveLength(2);
-    for (const [call, name, role] of [[calls[0], "item", "worker"], [calls[1], "item-rv", "reviewer"]]) {
+    expect(calls).toHaveLength(4);
+    for (const [call, name, role] of [[calls[1], "item", "worker"], [calls[3], "item-rv", "reviewer"]]) {
       expect(call).toStartWith(`run --bg --json --no-notify --name ${name} `);
       expect(call).toContain("flow.item=item");
       expect(call).toContain(`flow.role=${role}`);
@@ -624,18 +642,27 @@ test("the reference briefs fill completely from what launch knows", () => {
     PR: 7, PR_URL: URL, HEAD,
   };
   const template = readFileSync(join(SKILL, "references/worker.md"), "utf8");
-  const worker = buildMessage(template, vars, "THE-TASK");
+  const worker = buildMessage(template, { ...vars, USER_FALLBACK: "/s/item.user-terminal.md" }, "THE-TASK");
   expect(worker).toContain("THE-TASK");
-  expect(worker).toContain('hc send t9 "item: Need user action:');
+  expect(worker).toContain("hc-inbox-cli --skill");
+  expect(worker).toContain("`/s/item.user-terminal.md`");
+  expect(worker).toContain('hc send t9 "item: Waiting on the user (hc-inbox');
+  expect(worker).toContain('hc send t9 "item: User decision (hc-inbox <message id>):');
+  expect(worker).toContain("hc-inbox unreachable while waiting on");
   expect(worker).toContain('hc send t9 "PR opened:');
-  expect(worker).not.toContain("Waiting on the user");
+  expect(worker).not.toContain("Need user action");
+  expect(() => buildMessage(template, vars, "THE-TASK")).toThrow("{{USER_FALLBACK}}");
+
+  const fallbackTemplate = readFileSync(join(SKILL, "references/worker-user-terminal.md"), "utf8");
+  const fallback = buildMessage(fallbackTemplate, vars, null);
+  expect(fallback).toContain('hc send t9 "item: Need user action:');
+  expect(fallback).not.toContain("Waiting on the user");
 
   const routed = { ...vars, ...launchTerminals("t9", "t12y") };
-  const delegated = buildMessage(template, routed, "THE-TASK");
+  const delegated = buildMessage(fallbackTemplate, routed, null);
   expect(delegated).toContain('hc send t12y "item: Need user action:');
   expect(delegated).toContain('hc send t9 "item: Waiting on the user');
   expect(delegated).toContain('hc send t9 "item: User decision:');
-  expect(delegated).toContain('hc send t9 "PR opened:');
 
   const reviewer = buildMessage(readFileSync(join(SKILL, "references/reviewer.md"), "utf8"), routed, "THE-TASK");
   expect(reviewer).toContain('hc send t9 "Reviewed');

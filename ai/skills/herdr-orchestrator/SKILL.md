@@ -108,10 +108,10 @@ flow launch <slug> --role worker --agent codex --model <m> --arg <codex flag> --
 flow launch <slug> --role worker --template <name> --task-file <file>
 ```
 
-The **user terminal** is where the worker asks for user action and gets the answer directly. It defaults to your
-`$HC_TERMINAL_ID`. If another terminal handles the user, add `--user-terminal <id>` to every worker launch,
-including replacements. For a command center, use its latest ID, not yours. In a custom message, use
-`{{USER_TERMINAL}}` for those requests and `{{ORCH}}` for reports.
+Workers ask the user through hc-inbox (`hc-inbox-cli`) when it is installed. Without it they ask their **user
+terminal**: you, unless another terminal handles the user. Then add `--user-terminal <id>` to every worker launch,
+including replacements; for a command center, use its latest ID, not yours. In a custom message, use `{{ORCH}}` for
+reports.
 
 `launch` starts the agent with `hc run --bg --no-notify` in the worktree, named `<slug>`, labeled `flow.item=<slug>`,
 with `--outlive-parent` so the work survives your session. `--no-notify` keeps hc's own automatic notes out of your
@@ -131,11 +131,12 @@ output when there are any.
 
 ## 4. Run the loop
 
-If a worker asks you for user action, get the user's answer and reply directly to the sending terminal with
-`hc send <worker-id> "<slug>: User decision: <answer>"`. If it reports **Waiting on the user**, another terminal
-handles the exchange. In either case, pause that item even if `flow status` says `no_pr`, `fix` or `ready`.
-Don't repeat the question or prompt the worker to continue. Resume when you reply or the worker reports the
-decision. Keep other items moving.
+A worker that needs the user asks them itself and reports **Waiting on the user**: pause that item even if
+`flow status` says `no_pr`, `fix` or `ready`. Don't repeat the question or prompt the worker to continue. Resume when
+the worker reports the decision. Keep other items moving. If a worker reports `hc-inbox unreachable`, tell the user
+the inbox server is down, and once it is back, `hc send <slug> "Continue."`. If a worker sends you
+`Need user action` instead, it has no hc-inbox: read [references/user-terminal.md](references/user-terminal.md) and
+follow it.
 
 Repeat until the verdict is `merged`, `closed`, or something needs the user:
 
@@ -294,7 +295,7 @@ tell each live one (`hc get <slug>`, `hc get <slug>-rv`) yours. Replace `<user-i
 center or other specified user terminal ID, or your own `$HC_TERMINAL_ID` by default:
 
 ```sh
-hc send <slug> "Report to the new orchestrator at $HC_TERMINAL_ID. Your user terminal is <user-id>. Tell me if waiting on the user; resend unanswered requests if the user terminal changed."
+hc send <slug> "Report to the new orchestrator at $HC_TERMINAL_ID. Your user terminal is <user-id>. Tell me if waiting on the user; if the user terminal changed, resend unanswered requests you sent to the old one, but leave hc-inbox requests as they are."
 hc send <slug>-rv "The orchestrator is now $HC_TERMINAL_ID: send your reports here."
 ```
 
@@ -363,7 +364,7 @@ In order, it:
 4. Runs `git worktree remove`.
 5. Runs `git branch -D <branch>`.
 6. Deletes the remote branch when it still exists and points at the PR's head.
-7. Deletes the state file and the kept task.
+7. Deletes the state file, the kept task and the worker's `<slug>.user-terminal.md`.
 
 It stops without removing anything when:
 

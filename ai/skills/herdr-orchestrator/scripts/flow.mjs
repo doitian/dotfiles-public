@@ -22,7 +22,7 @@ const USAGE = `usage: bun flow.mjs <command> [options]
       (the first agent opens the space). Its first message is
       references/<role>.md, filled in. --task-file: the task, for the worker (needed) and kept for
       the reviewer. --message-file: a whole first message of your own, in place of the reference.
-      --user-terminal: where the worker asks for user action (default: HC_TERMINAL_ID).
+      --user-terminal: where the worker asks for user action without hc-inbox (default: HC_TERMINAL_ID).
       Reports still go to the launching terminal. A claude agent's worktree is first marked trusted
       in ~/.claude.json, so its folder-trust dialog can't hold the first message.
   status SLUG      The PR's state and what to do next, as JSON.
@@ -319,10 +319,17 @@ function cmdLaunch(opts, repo) {
   if (opts.taskFile) writeFileSync(taskFile, readFileSync(opts.taskFile, 'utf8').trim() + '\n');
   const task = existsSync(taskFile) ? readFileSync(taskFile, 'utf8').trim() : role === 'reviewer' ? NO_TASK : null;
   const template = readFileSync(opts.messageFile ?? new URL(`${role}.md`, REFERENCES), 'utf8');
-  const message = buildMessage(template, {
+  const vars = {
     SLUG: state.slug, BRANCH: state.branch, BASE: state.base, REMOTE: state.remote, WORKTREE: state.worktree, REPO: state.repo,
     ...terminals, PR: state.pr?.number, PR_URL: state.pr?.url, HEAD: state.pr?.head,
-  }, task);
+  };
+  // The worker reads this only when hc-inbox is unavailable, so it stays out of the first message. It is staged before
+  // the agent starts and moved into place only once it has, so a failed launch never changes a running worker's routing.
+  if (role === 'worker') vars.USER_FALLBACK = `${repo.stateDir}/${state.slug}.user-terminal.md`;
+  const message = buildMessage(template, vars, task);
+  const fallback = role === 'worker'
+    ? buildMessage(readFileSync(new URL('worker-user-terminal.md', REFERENCES), 'utf8'), vars, null) + '\n'
+    : null;
   const warnings = [];
   if (role === 'worker' && !message.includes(terminals.ORCH)) {
     warnings.push(`the message never names you (${terminals.ORCH}), so the worker won't report: pass the task with --task-file to wrap it in references/worker.md`);
@@ -338,7 +345,16 @@ function cmdLaunch(opts, repo) {
   }
   const hcArgs = agentHcArgs(state, role, name);
   const opensSpace = state.space && !findSpace(state.space);
-  const out = json(['hc', ...hcArgs, '--', ...argv], { timeout: 120 });
+  const staged = fallback && `${vars.USER_FALLBACK}.${randomBytes(4).toString('hex')}.tmp`;
+  if (staged) writeFileSync(staged, fallback);
+  let out;
+  try {
+    out = json(['hc', ...hcArgs, '--', ...argv], { timeout: 120 });
+  } catch (e) {
+    if (staged) rmSync(staged, { force: true });
+    throw e;
+  }
+  if (staged) renameSync(staged, vars.USER_FALLBACK);
   state.terminals[role] = out.address ?? name;
   state[`${role}Agent`] = opts.template ? { template: opts.template } : { agent: opts.agent, model: opts.model ?? null };
   saveState(file, state);
@@ -768,6 +784,7 @@ function cmdCleanup(opts, repo) {
 
   rmSync(file, { force: true });
   rmSync(file.replace(/\.json$/, '.task.md'), { force: true });
+  rmSync(file.replace(/\.json$/, '.user-terminal.md'), { force: true });
   print({ cleaned: steps.every((s) => s.ok), steps });
 }
 
