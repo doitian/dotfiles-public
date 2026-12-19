@@ -28,11 +28,11 @@
  * removed.
  */
 import { cp, mkdir } from "node:fs/promises";
-import { homedir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { $ } from "bun";
 import { exists } from "./lib/fs.js";
+import { listWorktrees, worktreesRootPath } from "./lib/git-worktrees.js";
 
 const usage = `Usage: git-wta [git-worktree-add-options...] [--tmux] [--quiet] <path> [<commit-ish>]
        git-wta --setup [<dest> | <source> <dest>]
@@ -47,17 +47,7 @@ function log(...args) {
 }
 
 async function getWorktreePaths() {
-  // `git worktree list --porcelain` lists worktrees; the first one is the root.
-  const paths = [];
-  for await (const line of $`git worktree list --porcelain`.lines()) {
-    if (line.startsWith("worktree ")) {
-      paths.push(line.replace("worktree ", ""));
-    }
-  }
-  if (paths.length === 0) {
-    throw new Error("Could not determine root worktree path");
-  }
-  return paths;
+  return (await listWorktrees()).map(worktree => worktree.path);
 }
 
 async function getRootWorktreePath() {
@@ -69,10 +59,6 @@ function currentWorkDay() {
   const now = new Date();
   const pad = (n) => String(n).padStart(2, "0");
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
-}
-
-function worktreesRootPath(rootWorktreePath) {
-  return join(homedir(), "codebase", "worktrees", basename(rootWorktreePath));
 }
 
 function defaultDestPath(rootWorktreePath) {
