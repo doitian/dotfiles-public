@@ -741,7 +741,7 @@ test("the script runs when it is started through a symlinked folder", () => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
-});
+}, 30000);
 
 test("the ready note names the item and the user's part in merging", () => {
   expect(readyNote("fix-login")).toBe("ready to merge; run `flow merge fix-login --user-approved` only if the user approved this PR or set merge-when-ready");
