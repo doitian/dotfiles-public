@@ -126,6 +126,7 @@ function mact() {
 }
 alias kt="kitty --detach"
 alias ab="agent-berth"
+alias hci="hc-inbox-tui"
 
 ##################################################
 # Skip History
