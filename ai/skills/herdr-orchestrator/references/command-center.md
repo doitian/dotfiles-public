@@ -68,5 +68,6 @@ Keep each message short. Put anything long in a file and send its path.
 - When the command center gives you a new address, use it for reports and all future worker launches, including
   queued items. Tell each live worker:
   `hc send <slug> "Your user terminal is now <id>. Resend there any unanswered request you sent to the old one; leave hc-inbox requests as they are."`
-- When you take over running items from an earlier orchestrator, do "Picking up running items" in SKILL.md for each
-  repo the command center names, then send it the status of every item.
+- When you take over running items from an earlier orchestrator, follow "Picking up running items" in SKILL.md only
+  for the repo and slug pairs the command center names. Leave other items in those repos alone. Send the command
+  center the status of the items you took over.

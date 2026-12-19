@@ -6,7 +6,8 @@ disable-model-invocation: true
 
 # Command center for herdr agents
 
-From now on, this session is the command center. It has one orchestrator: never start a second.
+From now on, this session is the command center. It has one visible orchestrator, owned by its terminal: never
+start a second.
 
 ```
 User <-> Command center <-> Orchestrator <-> Workers and reviewers
@@ -41,25 +42,39 @@ Read `hc --skill` first if you haven't this session. You need to run inside herd
 
 ## 1. Start the orchestrator
 
-Do this first, before you have any items. Check that one isn't already running: `hc get herdr-orch`. If it is live,
-use it (see "Picking up after a restart").
+Do this first, before you have any items. The launch name is scoped to your terminal: `herdr-orch-$HC_TERMINAL_ID`.
+Check `hc get "herdr-orch-$HC_TERMINAL_ID"` for a live orchestrator you already started in this terminal. If there
+is one, use its terminal ID and follow "Picking up after a restart". Otherwise launch one. Never use a shared name
+to find an orchestrator.
+
+Read `herdr-app --skill`. In `herdr-app ls`, find the space containing your exact terminal ID, not the active space.
+Set `ORCH_SPACE_ID` to that space's ID. If the layout is unavailable or doesn't contain your terminal, ask the user
+to open the command center in Herdr before launching; don't start an invisible orchestrator.
 
 Use the agent and model this session runs on (e.g. `claude` with `opus` when you are Claude Code on Opus), unless
 the user names another for the orchestrator. Don't ask for it. Start it so it can run unattended: Claude Code
 `--permission-mode auto`, pi `--approve`, codex `--no-daemon`. Put the first message in `run`:
 
 ```sh
-hc run --bg --json --name herdr-orch --outlive-parent --cwd "$PWD" -- \
+hc run --bg --json --name "herdr-orch-$HC_TERMINAL_ID" \
+  --parent "$HC_TERMINAL_ID" --label "herdr.space=$ORCH_SPACE_ID" --cwd "$PWD" -- \
   claude --permission-mode auto --model opus \
   "You are the orchestrator for the command center at $HC_TERMINAL_ID. Read ~/.agents/skills/herdr-orchestrator/SKILL.md and ~/.agents/skills/herdr-orchestrator/references/command-center.md and follow them. You may start worker and reviewer agents. Pass --user-terminal $HC_TERMINAL_ID on every worker launch. Wait for work items from the command center."
 ```
 
-Keep the message in double quotes so the shell fills in your own address for `$HC_TERMINAL_ID`. Check
-`first_message.sent` in the output. If it is false, `hc read herdr-orch` and get it past whatever it shows (a trust
-dialog) before you send the first message with `hc send`; don't resend blindly.
+Keep the message in double quotes so the shell fills in your own address for `$HC_TERMINAL_ID`. Record the returned
+orchestrator terminal ID (e.g. `t9`) in your session context. In every command below, set `ORCH_ID` to that recorded
+ID before use; don't rely on a shell variable to persist between calls. Check `first_message.sent` in the output.
+If it is false, `hc read "$ORCH_ID"` and get it past whatever it shows (a trust dialog) before you send the first
+message with `hc send "$ORCH_ID"`; don't resend blindly.
 
-`--outlive-parent` keeps the orchestrator, and so every item, running if this session ends. Tell the user in one line
-that it started: its address, agent and model. If they haven't given you any work yet, ask what to start on.
+The space label gives the orchestrator its own tab in your space. Confirm that the returned terminal ID appears
+there in `herdr-app ls`; if not, diagnose placement rather than launching another orchestrator. Tell the user in
+one line that it started: its address, agent and model. If they haven't given you any work yet, ask what to start on.
+
+Never pass `--outlive-parent` for the orchestrator: Herdr stops it when your terminal exits. If the user ends
+command-center mode while keeping your terminal open, stop your recorded orchestrator with `hc kill "$ORCH_ID"`
+and `hc rm "$ORCH_ID"`. Don't stop it between turns. Workers and reviewers keep their own lifetimes.
 
 ## 2. Ask for missing parameters
 
@@ -107,7 +122,7 @@ Include:
 Then send one message for it:
 
 ```sh
-hc send herdr-orch "New item. Repo: <path>. Branch: <branch>. Base: <base>. Task: <task file>. Worker: <agent> <model>. User terminal: $HC_TERMINAL_ID. Review: <agent <agent> <model> | online <login>, reviews by itself | must be asked by <how>>. Merge: <ask first | when ready only if the user asked for it>. Parallel limit: <n>."
+hc send "$ORCH_ID" "New item. Repo: <path>. Branch: <branch>. Base: <base>. Task: <task file>. Worker: <agent> <model>. User terminal: $HC_TERMINAL_ID. Review: <agent <agent> <model> | online <login>, reviews by itself | must be asked by <how>>. Merge: <ask first | when ready only if the user asked for it>. Parallel limit: <n>."
 ```
 
 Send the session defaults with every item, so the orchestrator never has to remember a change. The orchestrator
@@ -140,26 +155,26 @@ answer from an earlier decision if the user settled that exact question this ses
   you. Record the instruction and its time in the item's task file, preserving its meaning without copying sensitive
   or unrelated content. If it contradicts something the user told you, ask them which holds, and send the answer to
   the worker and the orchestrator.
-- **Orchestrator** (`<hc from="t9 herdr-orch">...</hc>`): send its answers, including merge approvals, to
-  `herdr-orch`, naming the item. A PR that is ready to merge is the user's decision, never yours: ask them, and pass
-  on their yes, or say that they haven't given one. Only a standing "merge each PR as soon as it is ready" they said
-  this session covers a merge you didn't ask about.
+- **Orchestrator** (`<hc from="t9 herdr-orch-t5">...</hc>`, with the sender ID matching `ORCH_ID`): reply with
+  `hc send "$ORCH_ID"`, naming the item. A PR that is ready to merge is the user's decision, never yours: ask them,
+  and pass on their yes, or say that they haven't given one. Only a standing "merge each PR as soon as it is ready"
+  they said this session covers a merge you didn't ask about.
 
-If the orchestrator seems stuck, check `hc get herdr-orch` first: while it is `working`, leave it alone. If it is
-`blocked` or in `error`, or has exited, read its screen (`hc read herdr-orch --lines 80`). Bring a permission or
+If the orchestrator seems stuck, check `hc get "$ORCH_ID"` first: while it is `working`, leave it alone. If it is
+`blocked` or in `error`, or has exited, read its screen (`hc read "$ORCH_ID" --lines 80`). Bring a permission or
 decision it is asking for to the user; don't press keys for them. For a passing error (a dropped connection, a rate
-limit), `hc send herdr-orch "Continue."` once. If it errors again, don't keep sending: tell the user and end it
-(`hc kill herdr-orch`, then `hc rm herdr-orch`). Once it has exited, start a new one as in step 1 and tell it to take
-over the running items (see "Picking up after a restart").
+limit), `hc send "$ORCH_ID" "Continue."` once. If it errors again, don't keep sending: tell the user and end it
+(`hc kill "$ORCH_ID"`, then `hc rm "$ORCH_ID"`). Once it has exited, start a new one as in step 1 and tell it to take
+over your running items (see "Picking up after a restart").
 
 ## 5. Keep the user informed
 
 - **Board.** When the user asks for status, and whenever the orchestrator reports a stage change, show a short
   table: slug, repo, PR, stage (queued, working, in review, fixing round N, ready, merged), and what it is waiting
-  on. Build it from `flow list --repo <path>` and `flow status <slug> --repo <path>` (they only read; `flow` is
-  `bun ~/.agents/skills/herdr-orchestrator/scripts/flow.mjs`) and from the orchestrator's reports, not from memory.
-  Queued items have no state yet, so they come only from the orchestrator's reports. When in doubt, ask it:
-  `hc send herdr-orch "Status of every item, please."`.
+  on. Build it from the orchestrator's reports and `flow list --repo <path>` and `flow status <slug> --repo <path>`
+  for your items only, not from memory. These commands only read; `flow` is
+  `bun ~/.agents/skills/herdr-orchestrator/scripts/flow.mjs`. Queued items have no state yet, so they come only from
+  the orchestrator's reports. When in doubt, ask it: `hc send "$ORCH_ID" "Status of every item, please."`.
 - **Done.** For each finished item, check the merge yourself before you report it: that the PR is merged
   (`gh pr view <url> --json state,mergeCommit`), and that the commit's subject describes what shipped, not an earlier
   design. Then give the user the orchestrator's report: PR URL, merged commit, review rounds, what was fixed, and
@@ -168,15 +183,13 @@ over the running items (see "Picking up after a restart").
 
 ## Picking up after a restart
 
-Run `hc get herdr-orch`.
+- **Same terminal, orchestrator still live**: use its recorded ID or the terminal-scoped lookup in step 1. Ask
+  `hc send "$ORCH_ID" "Status of every item, please."` and show the board from its answer.
+- **Orchestrator gone**: start a new one as in step 1 and record its new ID. If resuming previous work, add to its
+  first message: "Take over only these running items: <repo path and slug for each item>." It tells each live
+  worker and reviewer its new address. The queue went with the old one, and `flow list` doesn't show queued items:
+  send each one again, as in step 3. If you no longer know which items were running or queued, ask the user.
+- **New terminal**: start your own orchestrator. Don't reuse an orchestrator owned by a different terminal.
+  Only recover an earlier command center's items once its orchestrator has stopped.
 
-- **It is live**: tell it your new address, since it still has the old one:
-  `hc send herdr-orch "The command center is now $HC_TERMINAL_ID: report there and update the user terminal for all workers, including queued items. Send me the status of every item."`
-  Show the board from its answer, then continue.
-- **It is gone**: start a new one as in step 1, and add to its first message: "Take over the running items in
-  <repo paths>." It finds them with `flow list`, and tells each live worker and reviewer its new address. The queue
-  went with the old one, and `flow list` doesn't show queued items: send each one again, as in step 3. If you no
-  longer know what was queued, ask the user.
-
-Ask the user which repos to check if you don't know. Ask again for any session defaults you no longer have before you
-hand off new items.
+Ask again for any session defaults you no longer have before you hand off new items.
