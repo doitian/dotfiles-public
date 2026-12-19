@@ -1,6 +1,6 @@
 ---
 name: hc-inbox
-description: "Use hc-inbox (its CLI is hc-inbox-cli) to reach the user outside this session: ask them a question and wait for the answer, request a review of your work, or just send a notification. Use when you need the user's input or attention while they may not be watching this terminal, or when you are handed an inbox message to triage or reply to."
+description: "Use hc-inbox (its CLI is hc-inbox-cli) to reach the user outside this session: ask them a question and wait for the answer, request a review of your work, or just send a notification. Use when you need the user's input or attention while they may not be watching this terminal, when you are handed an inbox message to triage or reply to, or when a message you receive starts with `\\[hc-inbox]`."
 ---
 
 First check that the CLI is installed:
