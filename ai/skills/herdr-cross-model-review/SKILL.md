@@ -30,7 +30,7 @@ default.
 `cross_model_review_mode: off` in the file means no review unless the user asked for this one.
 
 Then check whether the reviewer is really a different model. Compare model families (Claude, GPT, Grok, Gemini...),
-not agent names: `pi` and `opencode` can run any of them, so go by the model id.
+not agent names: `pi`, `omp` and `opencode` can run any of them, so go by the model id.
 
 - **Different family from yours:** an independent review.
 - **Same family:** not a cross-model review. If the file chose it, ask the user for another agent. If the user chose
@@ -91,6 +91,7 @@ hc run --bg --name xreview --cwd "$PWD" -- <command from the table> "$MSG"
 | `claude` | `claude --disallowedTools Edit,NotebookEdit,Agent --permission-mode auto --model <m> --effort <e>` |
 | `grok` | `grok --no-subagents --permission-mode auto -m <m> --effort <e>` |
 | `pi` | `pi --approve -xt edit --model <provider>/<id> --thinking <e>` |
+| `omp` | `omp --approval-mode yolo --tools=read,grep,glob,bash,lsp,web_search --model <provider>/<id> --thinking <e>` |
 | `opencode` | `opencode mini --standalone --model <provider>/<id> --prompt` |
 | `codex` | `codex --no-daemon --approve-for-me -m <m> -c model_reasoning_effort=<e>` |
 

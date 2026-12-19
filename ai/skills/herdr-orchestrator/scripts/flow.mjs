@@ -24,7 +24,8 @@ const USAGE = `usage: bun flow.mjs <command> [options]
       the reviewer. --message-file: a whole first message of your own, in place of the reference.
       --user-terminal: where the worker asks for user action without hc-inbox (default: HC_TERMINAL_ID).
       Reports still go to the launching terminal. A claude agent's worktree is first marked trusted
-      in ~/.claude.json, so its folder-trust dialog can't hold the first message.
+      in ~/.claude.json, so its folder-trust dialog can't hold the first message. --mode: claude's
+      --permission-mode (default auto) or omp's --approval-mode (default yolo).
   status SLUG      The PR's state and what to do next, as JSON.
   watch SLUG [--interval S] [--timeout S]
       Re-check every S seconds (default 60) until there is something to act on or the state changes;
@@ -237,7 +238,10 @@ export function agentArgv({ agent, model, mode, args = [], template }, message) 
   if (agent === 'opencode') return ['opencode', ...(model ? ['mini', '--model', model] : []), ...args, '--prompt', message];
   // pi asks whether to trust a folder it hasn't seen, and a new worktree is one: unanswered, the first message is lost.
   const trust = agent === 'pi' && !args.some((a) => ['--approve', '-a', '--no-approve', '-na'].includes(a));
-  const pre = agent === 'codex' ? ['--no-daemon'] : agent === 'claude' && mode ? ['--permission-mode', mode] : trust ? ['--approve'] : [];
+  const pre = agent === 'codex' ? ['--no-daemon']
+    : agent === 'claude' && mode ? ['--permission-mode', mode]
+    : agent === 'omp' && mode ? ['--approval-mode', mode]
+    : trust ? ['--approve'] : [];
   return [agent, ...pre, ...(model ? ['--model', model] : []), ...args, message];
 }
 
@@ -336,7 +340,8 @@ function cmdLaunch(opts, repo) {
   }
   if (role === 'worker' && state.agentGit?.ok === false) warnings.push(state.agentGit.note);
 
-  const mode = opts.mode ?? (opts.agent === 'claude' ? 'auto' : undefined);
+  // Nobody is at the agent's screen to approve its tool calls. omp has no folder-trust prompt, only tool approval.
+  const mode = opts.mode ?? (opts.agent === 'claude' ? 'auto' : opts.agent === 'omp' ? 'yolo' : undefined);
   const argv = agentArgv({ agent: opts.agent, model: opts.model, mode, args: opts.args, template: opts.template }, message);
   const name = role === 'worker' ? state.slug : `${state.slug}-rv`;
   if (opts.agent === 'claude' && !opts.template) {
