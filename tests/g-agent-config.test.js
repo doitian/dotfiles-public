@@ -69,8 +69,8 @@ function mbxCacheRoot() {
 
 test("installedAgentPatches keeps only agents whose CLI resolves", () => {
   expect(installedAgentPatches(() => null)).toEqual([]);
-  const installed = installedAgentPatches(whichOf(["pi", "opencode"]));
-  expect(installed.map(({ command }) => command)).toEqual(["pi", "opencode"]);
+  const installed = installedAgentPatches(whichOf(["pi", "opencode", "omp"]));
+  expect(installed.map(({ command }) => command)).toEqual(["pi", "opencode", "omp"]);
 });
 
 test("patchAgents creates missing configs of installed agents", async () => {

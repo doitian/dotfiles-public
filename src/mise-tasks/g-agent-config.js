@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { $ } from "bun";
 import { chmod, mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { home, localAppData } from "../lib/env";
@@ -348,6 +349,13 @@ async function patchOpencodeCli() {
   console.log(`Updated ${path}`);
 }
 
+async function patchOmp() {
+  const settings = await $`omp config list --scope global --json`.json();
+  if (Object.hasOwn(settings, "title.icons")) return;
+
+  await $`omp config set title.icons emoji`;
+}
+
 const ULANZI_HOOK_NAMES = new Set(["ulanzi-studio", "ai-tool-state-monitor"]);
 const ULANZI_HOOK_MARKER = "ai-tool-state-monitor/hooks/monitor-hook.js";
 
@@ -412,6 +420,7 @@ const AGENT_PATCHES = [
   { command: "codex", patch: [patchCodex] },
   { command: "pi", patch: [patchPi, patchPiAdvisor, patchPiAdvisorJev, patchPiModels, patchPiRecap] },
   { command: "opencode", patch: [patchOpencode, patchOpencodeCli] },
+  { command: "omp", patch: [patchOmp] },
 ];
 
 /** Patchers of the agents installed here; a CLI missing from PATH means the agent is unused. */
@@ -420,8 +429,8 @@ export function installedAgentPatches(which = (command) => Bun.which(command)) {
 }
 
 /**
- * Patches installed agents only, creating config files that do not exist yet. `force` overwrites
- * configured values with the defaults instead of keeping them.
+ * Patches installed agents only, creating config files that do not exist yet. Where supported,
+ * `force` overwrites configured values with the defaults instead of keeping them.
  */
 export async function patchAgents(which = (command) => Bun.which(command), { force = false } = {}) {
   for (const { patch } of installedAgentPatches(which)) {
