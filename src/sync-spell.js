@@ -19,6 +19,7 @@ const DICT_FILES = [
   join(home(), "Dropbox", "Apps", "Harper", "dictionary.txt"),
   VIM_SPELL,
 ];
+const MAC_SPELL = join(home(), "Library", "Spelling", "LocalDictionary");
 const WIN_DIC = join(
   home(),
   "AppData",
@@ -77,7 +78,7 @@ async function main() {
   if (fromVim) {
     for (const line of await readLines(VIM_SPELL)) merged.add(line);
   } else {
-    for (const file of DICT_FILES) {
+    for (const file of [...DICT_FILES, MAC_SPELL]) {
       for (const line of await readLines(file)) merged.add(line);
     }
 
@@ -110,7 +111,7 @@ async function main() {
   );
   const outText = sorted.join("\n") + (sorted.length ? "\n" : "");
 
-  for (const file of DICT_FILES) {
+  for (const file of [...DICT_FILES, MAC_SPELL]) {
     const dir = join(file, "..");
     if (await exists(dir)) {
       await writeFile(file, outText, "utf8");
