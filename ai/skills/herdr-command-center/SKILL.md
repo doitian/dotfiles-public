@@ -6,8 +6,8 @@ disable-model-invocation: true
 
 # Command center for herdr agents
 
-From now on, this session is the command center. It has one visible orchestrator, owned by its terminal: never
-start a second.
+From now on, this session is the command center. It has one hidden orchestrator in a background terminal, owned by
+its terminal: never start a second.
 
 ```
 User <-> Command center <-> Orchestrator <-> Workers and reviewers
@@ -42,22 +42,34 @@ Read `hc --skill` first if you haven't this session. You need to run inside herd
 
 ## 1. Start the orchestrator
 
-Do this first, before you have any items. The launch name is scoped to your terminal: `herdr-orch-$HC_TERMINAL_ID`.
-Check `hc get "herdr-orch-$HC_TERMINAL_ID"` for a live orchestrator you already started in this terminal. If there
-is one, use its terminal ID and follow "Picking up after a restart". Otherwise launch one. Never use a shared name
-to find an orchestrator.
+Do this first, before you have any items. The launch name is the basename of the current directory, normalized to
+hc's name alphabet (lowercase `a-z`, `0-9`, `-`, `_`) and cut to leave room for the suffix, plus
+`-orch-$HC_TERMINAL_ID`, so it is scoped to both the directory and your terminal. Compute it at the start of every
+shell call that uses it:
 
-Read `herdr-app --skill`. In `herdr-app ls`, find the space containing your exact terminal ID, not the active space.
-Set `ORCH_SPACE_ID` to that space's ID. If the layout is unavailable or doesn't contain your terminal, ask the user
-to open the command center in Herdr before launching; don't start an invisible orchestrator.
+```sh
+prefix=$(basename "$PWD" | LC_ALL=C tr 'A-Z' 'a-z' | LC_ALL=C tr -c 'a-z0-9_-' '-' | sed 's/^[-_]*//; s/[-_]*$//')
+ORCH_NAME=$(printf '%s' "${prefix:-repo}" | cut -c1-$((26 - ${#HC_TERMINAL_ID})))-orch-$HC_TERMINAL_ID
+```
+
+Check for a live orchestrator you already started here. New launches carry `--label "cc-orch=$HC_TERMINAL_ID"`, so
+`hc ls --json --label "cc-orch=$HC_TERMINAL_ID"` lists them; plain `hc ls --json` rows omit `labels`. Take
+candidates only from live entries in `hc ls --json` whose `parent` is exactly your `$HC_TERMINAL_ID`, unqualified: a
+linked machine's terminal shows `machine/t5` there. Among those, match entries from the label query, plus any whose
+name ends in `-orch-$HC_TERMINAL_ID`, which still finds one started without the label, after a directory change or
+under the older `herdr-orch-` prefix. For an unlabeled candidate, read `hc get <id> --json`: take it when `argv`
+contains `You are the orchestrator for the command center at $HC_TERMINAL_ID`; when it doesn't (a template launch
+can replace `argv`), ask the user whether to adopt it before doing anything. If one candidate is confirmed, use its
+terminal ID and follow "Picking up after a restart"; if several match, ask the user which to keep. Otherwise launch
+one. Never use a shared name to find an orchestrator.
 
 Use the agent and model this session runs on (e.g. `claude` with `opus` when you are Claude Code on Opus), unless
 the user names another for the orchestrator. Don't ask for it. Start it so it can run unattended: Claude Code
 `--permission-mode auto`, pi `--approve`, codex `--no-daemon`. Put the first message in `run`:
 
 ```sh
-hc run --bg --json --name "herdr-orch-$HC_TERMINAL_ID" \
-  --parent "$HC_TERMINAL_ID" --label "herdr.space=$ORCH_SPACE_ID" --cwd "$PWD" -- \
+hc run --bg --json --name "$ORCH_NAME" \
+  --parent "$HC_TERMINAL_ID" --label "cc-orch=$HC_TERMINAL_ID" --cwd "$PWD" -- \
   claude --permission-mode auto --model opus \
   "You are the orchestrator for the command center at $HC_TERMINAL_ID. Read ~/.agents/skills/herdr-orchestrator/SKILL.md and ~/.agents/skills/herdr-orchestrator/references/command-center.md and follow them. You may start worker and reviewer agents. Pass --user-terminal $HC_TERMINAL_ID on every worker launch. Wait for work items from the command center."
 ```
@@ -68,9 +80,8 @@ ID before use; don't rely on a shell variable to persist between calls. Check `f
 If it is false, `hc read "$ORCH_ID"` and get it past whatever it shows (a trust dialog) before you send the first
 message with `hc send "$ORCH_ID"`; don't resend blindly.
 
-The space label gives the orchestrator its own tab in your space. Confirm that the returned terminal ID appears
-there in `herdr-app ls`; if not, diagnose placement rather than launching another orchestrator. Tell the user in
-one line that it started: its address, agent and model. If they haven't given you any work yet, ask what to start on.
+Tell the user in one line that it started: its address, agent and model. If they haven't given you any work yet, ask
+what to start on.
 
 Never pass `--outlive-parent` for the orchestrator: Herdr stops it when your terminal exits. If the user ends
 command-center mode while keeping your terminal open, stop your recorded orchestrator with `hc kill "$ORCH_ID"`
@@ -155,7 +166,7 @@ answer from an earlier decision if the user settled that exact question this ses
   you. Record the instruction and its time in the item's task file, preserving its meaning without copying sensitive
   or unrelated content. If it contradicts something the user told you, ask them which holds, and send the answer to
   the worker and the orchestrator.
-- **Orchestrator** (`<hc from="t9 herdr-orch-t5">...</hc>`, with the sender ID matching `ORCH_ID`): reply with
+- **Orchestrator** (`<hc from="t9 my-repo-orch-t5">...</hc>`, with the sender ID matching `ORCH_ID`): reply with
   `hc send "$ORCH_ID"`, naming the item. A PR that is ready to merge is the user's decision, never yours: ask them,
   and pass on their yes, or say that they haven't given one. Only a standing "merge each PR as soon as it is ready"
   they said this session covers a merge you didn't ask about.
@@ -183,7 +194,7 @@ over your running items (see "Picking up after a restart").
 
 ## Picking up after a restart
 
-- **Same terminal, orchestrator still live**: use its recorded ID or the terminal-scoped lookup in step 1. Ask
+- **Same terminal, orchestrator still live**: use its recorded ID or the lookup in step 1. Ask
   `hc send "$ORCH_ID" "Status of every item, please."` and show the board from its answer.
 - **Orchestrator gone**: start a new one as in step 1 and record its new ID. If resuming previous work, add to its
   first message: "Take over only these running items: <repo path and slug for each item>." It tells each live
