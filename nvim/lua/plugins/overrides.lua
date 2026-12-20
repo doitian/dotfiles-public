@@ -439,12 +439,26 @@ return {
           Procs._psmux_patched = true
         end
       end
+      local backend = (vim.env.HC_TERMINAL_ID or "") ~= "" and "herdr" or "tmux"
       return vim.tbl_deep_extend("force", opts, {
         cli = {
-          mux = { enabled = true, backend = "tmux", create = "split" },
+          mux = { enabled = true, backend = backend, create = "split" },
           win = { layout = "right" },
+          tools = {
+            omp = {
+              cmd = { "omp" },
+              is_proc = [[\<omp\>\%(\.exe\)\?\%(\s\|$\)]],
+              url = "https://github.com/can1357/oh-my-pi",
+            },
+          },
         },
       })
+    end,
+    config = function(_, opts)
+      require("sidekick").setup(opts)
+      if opts.cli.mux.backend == "herdr" then
+        require("config.sidekick_herdr")
+      end
     end,
   },
 
