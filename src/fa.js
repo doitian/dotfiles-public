@@ -257,10 +257,7 @@ async function main() {
   const fzfArgs = ["--no-multi", "--ignore-case", `--history=${history}`];
   if (levels.length) {
     const command = selfCommand(["--cycle-effort"]).map(shellQuote).join(" ");
-    // cmd /s /c strips one outer pair of quotes, which would otherwise eat the
-    // opening quote of the executable path.
-    const wrapped = process.platform === "win32" ? `"${command}"` : command;
-    fzfArgs.push(`--bind=shift-tab:transform-header:${wrapped}`);
+    fzfArgs.push(`--bind=shift-tab:transform-header:${command}`);
   }
   if (query) fzfArgs.push(`--query=${query}`, "--select-1", "--exit-0");
 

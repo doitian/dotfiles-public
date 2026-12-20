@@ -19,9 +19,16 @@ if (tool === "fzf") {
   if (cycles > 0 && bind) {
     const command = bind.slice("--bind=shift-tab:transform-header:".length);
     for (let index = 0; index < cycles; index++) {
-      const shell = process.platform === "win32" ? "cmd" : (process.env.SHELL || "sh");
-      const shellArgs = process.platform === "win32" ? ["/s", "/c", command] : ["-c", command];
-      const result = Bun.spawnSync([shell, ...shellArgs], { stdout: "pipe", stderr: "pipe" });
+      // fzf passes the full `/s/c "<command>"` string verbatim to CreateProcess on
+      // Windows, so extra argv quoting would make the command fail there.
+      const windows = process.platform === "win32";
+      const shell = windows ? "cmd" : (process.env.SHELL || "sh");
+      const shellArgs = windows ? ["/s/c", `"${command}"`] : ["-c", command];
+      const result = Bun.spawnSync([shell, ...shellArgs], {
+        stdout: "pipe",
+        stderr: "pipe",
+        windowsVerbatimArguments: windows,
+      });
       appendFileSync(
         process.env.PICKER_LOG,
         JSON.stringify({ tool: "effort", header: result.stdout.toString(), code: result.exitCode }) + "\n",
