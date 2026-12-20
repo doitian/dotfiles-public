@@ -27,8 +27,8 @@
 	wip = commit -n -m WIP
 	print-commit-message = log --pretty="format:%B"
 	cgen = "!f() { git-mgen | git commit -F - -e; }; f"
-	cds = "!opencode run -m opencode-go/deepseek-v4.1-flash /git-commit"
-	sds = "!opencode mini -m opencode-go/deepseek-v4.1-flash --prompt /split-commit"
+	cpi = "!f() { pi \"$@\" -p /git-commit; }; f"
+	spi = "!f() { pi \"$@\" /split-commit; }; f"
 
 	co = checkout
 	cb = checkout -b

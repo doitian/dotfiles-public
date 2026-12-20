@@ -67,15 +67,15 @@ customCommands:
         context: "status, files"
         description: "AI generated message"
         output: terminal
-      - key: d
-        command: "git cds"
+      - key: O
+        command: "git cpi"
         context: "status, files"
-        description: "OpenCode and DeepSeek"
+        description: "Commit using Pi"
         output: terminal
-      - key: D
-        command: "git sds"
+      - key: P
+        command: "git spi"
         context: "status, files"
-        description: "Split commit with OpenCode and DeepSeek"
+        description: "Split commit using Pi"
         output: terminal
   - key: R
     command: "git cresume"
