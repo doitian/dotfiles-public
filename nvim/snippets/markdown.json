@@ -1,21 +1,31 @@
 {
   "Markdown ➤ Journal Section": {
     "prefix": "jsec",
-    "body": ["### $CURRENT_HOUR:$CURRENT_MINUTE$1", "", "$0"]
+    "body": [
+      "### $CURRENT_HOUR:$CURRENT_MINUTE$1",
+      "",
+      "$0"
+    ]
   },
-
   "Markdown ➤ Insert code block": {
     "prefix": "codeblock",
-    "body": ["```${1:language}", "$0", "```"],
+    "body": [
+      "```${1:language}",
+      "$0",
+      "```"
+    ],
     "description": "Insert fenced code block"
   },
-
   "Markdown ➤ Insert code block (Readwise)": {
     "prefix": "rwcb",
-    "body": ["↩︎", "```${1:language}", "$0", "```"],
+    "body": [
+      "↩︎",
+      "```${1:language}",
+      "$0",
+      "```"
+    ],
     "description": "Insert fenced code block for Readwise"
   },
-
   "Markdown ➤ Pandoc Metadata": {
     "prefix": "pandocmeta",
     "body": [
@@ -28,18 +38,6 @@
     ],
     "description": "Insert fenced code block"
   },
-
-  "Review Legend": {
-    "prefix": "reviewlegend",
-    "body": [
-      "I use following tags to categorize review comments:",
-      "",
-      "- :thought_balloon: Discussing: No strong opinion, just for discussion.",
-      "- :information_source: Informing: Information for reviewers.",
-      "- :no_entry: Blocking: Issue requiring immediate attention."
-    ]
-  },
-
   "Obsidian ➤ Docklet": {
     "prefix": "docklet",
     "body": [
