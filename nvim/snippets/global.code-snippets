@@ -5,5 +5,26 @@
       "${CURRENT_YEAR}${CURRENT_MONTH}${CURRENT_DATE}${CURRENT_HOUR}${CURRENT_MINUTE}"
     ],
     "description": "Use timestamp as prefix for zettelkasten note"
+  },
+  "Agent ➤ Pi": {
+    "prefix": "amepi",
+    "body": [
+      "pi${1| w/ radius/deepseek-v4.1-flash-1214, w/ radius/deepseek-v4.1-flash-1214:medium, w/ radius/deepseek-v4.1-flash-1214:high, w/ radius/deepseek-v4.1-flash-1214:xhigh, w/ radius/gemini-4-neon, w/ radius/gemini-4-neon:medium, w/ radius/gemini-4-neon:high, w/ radius/gemini-4-neon:xhigh, w/ anthropic/claude-opus-5-5, w/ anthropic/claude-opus-5-5:medium, w/ anthropic/claude-opus-5-5:high, w/ anthropic/claude-opus-5-5:xhigh, w/ anthropic/claude-fable-5-2, w/ anthropic/claude-fable-5-2:medium, w/ anthropic/claude-fable-5-2:high, w/ anthropic/claude-fable-5-2:xhigh, w/ openai-codex/gpt-6.2-sol, w/ openai-codex/gpt-6.2-sol:medium, w/ openai-codex/gpt-6.2-sol:high, w/ openai-codex/gpt-6.2-sol:xhigh, w/ openai-codex/gpt-6.3-astra, w/ openai-codex/gpt-6.3-astra:medium, w/ openai-codex/gpt-6.3-astra:high, w/ openai-codex/gpt-6.3-astra:xhigh|}$0"
+    ],
+    "description": "Insert pi with an optional model and effort"
+  },
+  "Agent ➤ Claude": {
+    "prefix": "amecld",
+    "body": [
+      "claude${1| w/ opus, w/ opus:medium, w/ opus:high, w/ opus:xhigh, w/ fable, w/ fable:medium, w/ fable:high, w/ fable:xhigh|}$0"
+    ],
+    "description": "Insert claude with an optional model and effort"
+  },
+  "Agent ➤ OMP": {
+    "prefix": "ameomp",
+    "body": [
+      "omp${1| w/ radius/deepseek-v4.1-flash-1214, w/ radius/deepseek-v4.1-flash-1214:medium, w/ radius/deepseek-v4.1-flash-1214:high, w/ radius/deepseek-v4.1-flash-1214:xhigh, w/ radius/gemini-4-neon, w/ radius/gemini-4-neon:medium, w/ radius/gemini-4-neon:high, w/ radius/gemini-4-neon:xhigh, w/ anthropic/claude-opus-5-5, w/ anthropic/claude-opus-5-5:medium, w/ anthropic/claude-opus-5-5:high, w/ anthropic/claude-opus-5-5:xhigh, w/ anthropic/claude-fable-5-2, w/ anthropic/claude-fable-5-2:medium, w/ anthropic/claude-fable-5-2:high, w/ anthropic/claude-fable-5-2:xhigh, w/ openai-codex/gpt-6.2-sol, w/ openai-codex/gpt-6.2-sol:medium, w/ openai-codex/gpt-6.2-sol:high, w/ openai-codex/gpt-6.2-sol:xhigh, w/ openai-codex/gpt-6.3-astra, w/ openai-codex/gpt-6.3-astra:medium, w/ openai-codex/gpt-6.3-astra:high, w/ openai-codex/gpt-6.3-astra:xhigh|}$0"
+    ],
+    "description": "Insert omp with an optional model and effort"
   }
 }
