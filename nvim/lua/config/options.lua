@@ -5,7 +5,7 @@
 vim.opt.background = vim.env.TERM_BACKGROUND or "light"
 
 vim.opt.clipboard = vim.env.KITTY_PIPE_DATA and "unnamedplus" or ""
-vim.opt.completeopt = { "menu" }
+vim.opt.completeopt = { "menu", "noselect", "fuzzy" }
 vim.opt.formatexpr = ""
 vim.opt.grepprg = "rg --hidden -g '!.git' --vimgrep"
 if vim.fn.executable("mise") == 1 then

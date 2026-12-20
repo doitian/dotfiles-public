@@ -31,6 +31,27 @@ for _, path in ipairs({ "~/.bun/bin/tsc", "~/.local/share/nvim/mason/bin/tsc" })
   end
 end
 
+local function native_snippet_key(key)
+  return function()
+    if vim.fn.pumvisible() == 0 or not vim.snippet.active() then
+      return
+    end
+    if key == "<CR>" then
+      local selected = vim.fn.complete_info({ "selected" }).selected
+      return vim.keycode(selected == -1 and "<C-n><C-y>" or "<C-y>")
+    end
+    return vim.keycode(key)
+  end
+end
+
+local function blink_menu_key(command)
+  return function(cmp)
+    if cmp.is_menu_visible() then
+      return cmp[command]()
+    end
+  end
+end
+
 return {
   -- ui {{{1
   -- https://github.com/LazyVim/LazyVim/blob/main/lua/lazyvim/plugins/ui.lua
@@ -359,6 +380,11 @@ return {
       },
       keymap = {
         preset = "enter",
+        ["<CR>"] = { native_snippet_key("<CR>"), "accept", "fallback" },
+        ["<C-n>"] = { native_snippet_key("<C-n>"), "select_next", "fallback_to_mappings" },
+        ["<C-p>"] = { native_snippet_key("<C-p>"), "select_prev", "fallback_to_mappings" },
+        ["<Tab>"] = { native_snippet_key("<C-n>"), blink_menu_key("select_next"), "snippet_forward", "fallback" },
+        ["<S-Tab>"] = { native_snippet_key("<C-p>"), blink_menu_key("select_prev"), "snippet_backward", "fallback" },
         ["<C-L>"] = {
           function(cmp)
             cmp.show_and_insert_or_accept_single({
