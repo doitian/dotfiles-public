@@ -70,9 +70,11 @@ test("fa lists models, forwards args, and caches per agent", async () => {
       );
 
     const sourcePath = fileURLToPath(new URL("../src/fa.js", import.meta.url));
-    const effortBind = (levels) =>
-      "--bind=shift-tab:transform-header:" +
-      [process.execPath, sourcePath, "--cycle-effort"].map(shellQuote).join(" ");
+    const effortBind = (levels) => {
+      const command = [process.execPath, sourcePath, "--cycle-effort"].map(shellQuote).join(" ");
+      const wrapped = process.platform === "win32" ? `"${command}"` : command;
+      return "--bind=shift-tab:transform-header:" + wrapped;
+    };
 
     const cases = [
       {
