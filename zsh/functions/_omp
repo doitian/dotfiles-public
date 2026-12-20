@@ -1,0 +1,7 @@
+#compdef omp
+
+# Run as _omp (not eval) so the generator's autoload branch handles the first Tab.
+local script
+script=$(command omp completions zsh 2>/dev/null) || return 1
+functions[_omp]=$script
+_omp "$@"
