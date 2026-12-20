@@ -19,8 +19,8 @@ ZSH_COMPDUMP="$HOME/.zcompdump-${SHORT_HOST}-${ZSH_VERSION}"
 autoload -U compaudit compinit
 # Glob qualifiers are ignored inside [[ ]], so test staleness via an array glob.
 _zcompdump_stale=("$ZSH_COMPDUMP"(N.mh+24))
-if (( $#_zcompdump_stale )); then
-  # force rebuilding daily
+# Check for new local completions immediately, and other changes daily.
+if (( $#_zcompdump_stale )) || [[ "$ZSH/functions" -nt "$ZSH_COMPDUMP" ]]; then
   compinit -i -d "${ZSH_COMPDUMP}"
   touch "${ZSH_COMPDUMP}"
 else

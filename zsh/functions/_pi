@@ -1,0 +1,106 @@
+#compdef pi
+
+local -A opt_args
+local -a thinking=(off minimal low medium high xhigh max)
+
+_pi_catalog() {
+  local kind=$argv[-1] provider model rest
+  local -aU candidates
+  shift -p
+
+  if [[ $kind == models ]] && compset -P '*:'; then
+    compadd "$@" -a thinking
+    return
+  fi
+
+  # Read only the provider and model columns, without loading project code on Tab.
+  while read -r provider model rest; do
+    [[ $provider == provider || -z $rest ]] && continue
+    if [[ $kind == providers ]]; then
+      candidates+=($provider)
+    elif [[ -n $opt_args[--provider] ]]; then
+      [[ $provider == $opt_args[--provider] ]] && candidates+=($model)
+    else
+      candidates+=($model $provider/$model)
+    fi
+  done < <(command pi --offline --no-approve --no-extensions --no-mcp --list-models 2>/dev/null)
+  compadd "$@" -a candidates
+}
+
+local -a approval=(
+  '(-a --approve -na --no-approve)'{-a,--approve}'[Trust project-local files]'
+  '(-a --approve -na --no-approve)'{-na,--no-approve}'[Ignore project-local files]'
+)
+local -a selection=(
+  '--provider[Select a model provider]:provider:_pi_catalog providers'
+  '--model[Select a model, optionally followed by \:thinking]:model:_pi_catalog models'
+)
+local -a options=('(-h --help)'{-h,--help}'[Show help]')
+
+case $words[2] in
+  auth)
+    options+=('2:command:(login logout print-api-key print-bearer-token check)')
+    case $words[3] in
+      login|logout) options+=('3:provider:_pi_catalog providers') ;;
+      check|print-*) options+=("${selection[@]}") ;;
+    esac
+    case $words[3] in
+      login) options+=('--api-key[Save an API key]' '--no-browser[Do not open a browser]') ;;
+      check) options+=('--json' '--credentials' '--no-refresh') ;;
+      print-bearer-token) options+=('--min-expiry:duration:') ;;
+    esac
+    ;;
+  mcp)
+    options+=('2:command:(add remove list login logout)')
+    case $words[3] in
+      list) options+=('--json') ;;
+      add|remove|login|logout) options+=('(-l --local)'{-l,--local}'[Use project settings]') ;;
+    esac
+    case $words[3] in
+      add) options+=('--url:url:' '*--env:variable:' '--cwd:directory:_directories'
+        '*--header:header:' '--bearer-token-env-var:variable:_parameters'
+        '--oauth-client-id:id:' '--oauth-client-secret:secret:' '--oauth-callback-port:port:'
+        '--oauth-client-name:name:' '--oauth-client-registration:mode:(auto cimd dcr)'
+        '--exposure:mode:(codemode deferred direct hidden)' '--description:description:') ;;
+      login) options+=('--timeout:seconds:') ;;
+    esac
+    ;;
+  install|remove|uninstall|config|list|update)
+    options+=("${approval[@]}")
+    case $words[2] in
+      update) options+=('2:target:(self pi)' '--self' '--extensions' '--models' '--all'
+        '--extension:source:_files' '--force') ;;
+      list) ;;
+      *) options+=('(-l --local)'{-l,--local}'[Use project settings]' '2:source:_files') ;;
+    esac
+    ;;
+  *)
+    options+=(
+      "${approval[@]}" "${selection[@]}"
+      "--thinking[Set thinking level]:level:($thinking)"
+      '--models[Select models for cycling]:models:_sequence _pi_catalog - models'
+      '--list-models[List available models]::search:'
+      '--api-key:API key:' '--system-prompt:prompt:_files' '*--append-system-prompt:prompt:_files'
+      '--mode[Set output mode]:mode:(text json rpc)' '--tui-mode:mode:(fullscreen regular)'
+      '(-p --print)'{-p,--print}'[Run non-interactively]'
+      '(-c --continue)'{-c,--continue}'[Continue the most recent session]'
+      '(-r --resume)'{-r,--resume}'[Pick a session to resume]'
+      '--session:session:_files' '--session-id:id:' '--fork:session:_files'
+      '--session-dir:directory:_directories' '--agent-dir:directory:_directories'
+      '--no-session[Do not save the session]' '(-n --name)'{-n,--name}':name:'
+      '(-nt --no-tools)'{-nt,--no-tools}'[Disable all tools]'
+      '(-nbt --no-builtin-tools)'{-nbt,--no-builtin-tools}'[Disable built-in tools]'
+      '(-t --tools)'{-t,--tools}':tools:_values -s , tools read bash powershell edit write grep find ls'
+      '(-xt --exclude-tools)'{-xt,--exclude-tools}':tools:_values -s , tools read bash powershell edit write grep find ls'
+      '*'{-e,--extension}':extension:_files' '(-ne --no-extensions)'{-ne,--no-extensions}
+      '--no-mcp' '*--skill:skill:_files' '(-ns --no-skills)'{-ns,--no-skills}
+      '*--prompt-template:template:_files' '(-np --no-prompt-templates)'{-np,--no-prompt-templates}
+      '*--theme:theme:_files' '--use-theme:theme:' '--no-themes'
+      '(-nc --no-context-files)'{-nc,--no-context-files} '--export:session:_files'
+      '--verbose' '--offline' '(-v --version)'{-v,--version}'[Show version]'
+      '1:command or prompt:(install remove uninstall update list config auth mcp)'
+      '*:prompt or file:_files -P @'
+    )
+    ;;
+esac
+_arguments -S "${options[@]}"
