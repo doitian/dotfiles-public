@@ -69,8 +69,8 @@ function mbxCacheRoot() {
 
 test("installedAgentPatches keeps only agents whose CLI resolves", () => {
   expect(installedAgentPatches(() => null)).toEqual([]);
-  const installed = installedAgentPatches(whichOf(["pi", "opencode", "omp"]));
-  expect(installed.map(({ command }) => command)).toEqual(["pi", "opencode", "omp"]);
+  const installed = installedAgentPatches(whichOf(["pi", "opencode"]));
+  expect(installed.map(({ command }) => command)).toEqual(["pi", "opencode"]);
 });
 
 test("patchAgents creates missing configs of installed agents", async () => {
@@ -105,7 +105,7 @@ test("patchAgents skips agents whose CLI is absent", async () => {
   }
 });
 
-test("a non-Aliyun endpoint sets opencode's default model and patches its cli.json", async () => {
+test("a non-Aliyun endpoint patches opencode's cli.json without setting a model", async () => {
   await patchAgents(whichOf(["opencode"]));
 
   expect(await Bun.file(join(home, ".config/opencode/cli.json")).json()).toMatchObject({
@@ -113,16 +113,14 @@ test("a non-Aliyun endpoint sets opencode's default model and patches its cli.js
     keybinds: { "prompt.editor": "ctrl+g" },
     tabs: { mode: "off" },
   });
-  const config = await Bun.file(join(home, ".config/opencode/opencode.jsonc")).json();
-  expect(config.model).toBe("opencode-go/deepseek-v4.1-flash");
-  expect(config.providers).toBeUndefined();
+  expect(await exists(join(home, ".config/opencode/opencode.jsonc"))).toBe(false);
 });
 
-test("patchAgents keeps an opencode model that is already set", async () => {
+test("patchAgents leaves opencode's model alone", async () => {
   const path = join(home, ".config/opencode/opencode.jsonc");
   await mkdir(dirname(path), { recursive: true });
 
-  for (const model of ["anthropic/claude-sonnet-5-5", { providerID: "openai", model: "gpt-6.1-sol" }]) {
+  for (const model of ["anthropic/claude-sonnet-5-5", { providerID: "openai", model: "gpt-6.1-sol" }, undefined]) {
     await Bun.write(path, JSON.stringify({ model }));
 
     await patchAgents(whichOf(["opencode"]));
@@ -131,7 +129,7 @@ test("patchAgents keeps an opencode model that is already set", async () => {
   }
 });
 
-test("patchAgents fills in pi's default provider and model only when both are unset", async () => {
+test("patchAgents sets pi's default provider to radius and fills in a missing default model", async () => {
   const path = join(home, ".pi/agent/settings.json");
   await mkdir(dirname(path), { recursive: true });
 
@@ -144,15 +142,18 @@ test("patchAgents fills in pi's default provider and model only when both are un
     defaultTools: ["+codemode"],
   });
 
-  for (const configured of [
-    { defaultProvider: "alibaba-cn", defaultModel: "deepseek-v4.1-flash-1214" },
-    { defaultProvider: "alibaba-cn" },
-    { defaultModel: "qwen3.8-max" },
+  for (const [configured, expected] of [
+    [
+      { defaultProvider: "alibaba-cn", defaultModel: "deepseek-v4.1-flash-1214" },
+      { defaultProvider: "radius", defaultModel: "deepseek-v4.1-flash-1214" },
+    ],
+    [{ defaultProvider: "alibaba-cn" }, { defaultProvider: "radius", defaultModel: "deepseek-v4.1-flash" }],
+    [{ defaultModel: "qwen3.8-max" }, { defaultProvider: "radius", defaultModel: "qwen3.8-max" }],
   ]) {
     await Bun.write(path, JSON.stringify(configured));
     await patchAgents(whichOf(["pi"]));
     expect(await Bun.file(path).json()).toEqual({
-      ...configured,
+      ...expected,
       defaultThinkingLevel: "high",
       defaultTools: ["+codemode"],
     });
@@ -206,6 +207,7 @@ test("an Aliyun endpoint gives pi the qwen4-max catalog entry", async () => {
   expect(await Bun.file(settingsPath).json()).toEqual({
     theme: "light",
     defaultThinkingLevel: "high",
+    defaultProvider: "radius",
     defaultModel: "qwen3.8-max",
     defaultTools: ["+codemode"],
   });
@@ -418,9 +420,7 @@ test("patchAgents --force overwrites configured values with the defaults", async
       ...JEV_SETTINGS,
     });
     expect(await Bun.file(recapPath).json()).toEqual({ model: "radius/deepseek-v4.1-flash" });
-    expect(await Bun.file(opencodePath).json()).toEqual({
-      model: "opencode-go/deepseek-v4.1-flash",
-    });
+    expect(await Bun.file(opencodePath).json()).toEqual({ model: "openai/gpt-5" });
 
     const settled = await Promise.all(
       [piSettings, advisorPath, recapPath, opencodePath].map((path) => Bun.file(path).text()),

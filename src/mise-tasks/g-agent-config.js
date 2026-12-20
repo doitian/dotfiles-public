@@ -34,11 +34,6 @@ async function patchCodex() {
   console.log(`Updated ${path}`);
 }
 
-/** Opencode's default provider/model pair; opencode stores it as the single `provider/model` string. */
-const OC_DEFAULT_PROVIDER = "opencode-go";
-const OC_DEFAULT_MODEL = "deepseek-v4.1-flash";
-const OC_DEFAULT_AGENT_MODEL = `${OC_DEFAULT_PROVIDER}/${OC_DEFAULT_MODEL}`;
-
 const PI_DEFAULT_PROVIDER = "radius";
 const PI_DEFAULT_MODEL = "deepseek-v4.1-flash";
 
@@ -47,9 +42,9 @@ function isBlank(value) {
 }
 
 /**
- * Raise Pi's thinking level, enable codemode by default, and give it a default provider and model
- * when neither is configured. `force` replaces a configured pair and default tool list with the
- * defaults.
+ * Raise Pi's thinking level, enable codemode by default, point the default model at the radius
+ * provider, and give it a default model when none is configured. `force` replaces a configured
+ * model and default tool list with the defaults.
  */
 async function patchPi({ force = false } = {}) {
   const path = join(home(), ".pi/agent/settings.json");
@@ -74,14 +69,12 @@ async function patchPi({ force = false } = {}) {
     settings.defaultTools = nextDefaultTools;
     changed = true;
   }
-  if (force || (isBlank(settings.defaultProvider) && isBlank(settings.defaultModel))) {
-    if (
-      settings.defaultProvider !== PI_DEFAULT_PROVIDER ||
-      settings.defaultModel !== PI_DEFAULT_MODEL
-    ) {
-      changed = true;
-    }
+  if (settings.defaultProvider !== PI_DEFAULT_PROVIDER) {
     settings.defaultProvider = PI_DEFAULT_PROVIDER;
+    changed = true;
+  }
+  if (force || isBlank(settings.defaultModel)) {
+    if (settings.defaultModel !== PI_DEFAULT_MODEL) changed = true;
     settings.defaultModel = PI_DEFAULT_MODEL;
   }
   if (!changed) return;
@@ -280,11 +273,8 @@ async function patchPiModels() {
   console.log(`Updated ${path}`);
 }
 
-/**
- * Default opencode's model, and point its alibaba-cn provider at Aliyun's
- * OpenAI-compatible endpoint when the secret is one.
- */
-async function patchOpencode({ force = false } = {}) {
+/** Point opencode's alibaba-cn provider at Aliyun's OpenAI-compatible endpoint when the secret is one. */
+async function patchOpencode() {
   const { baseURL } = await getOpenAICredentials();
   const path = join(home(), ".config/opencode/opencode.jsonc");
   const config = await readConfig(path, () => ({
@@ -294,14 +284,6 @@ async function patchOpencode({ force = false } = {}) {
   }));
 
   let changed = false;
-  // An object model (`{providerID, model}`) is a set model too; only fill in a missing or blank one.
-  const hasModel =
-    config.model != null && (typeof config.model !== "string" || config.model.trim() !== "");
-  if (force || !hasModel) {
-    if (config.model !== OC_DEFAULT_AGENT_MODEL) changed = true;
-    config.model = OC_DEFAULT_AGENT_MODEL;
-  }
-
   if (isAliyunEndpoint(baseURL)) {
     const providers = (config.providers ??= {});
     const provider = (providers["alibaba-cn"] ??= {});
@@ -347,13 +329,6 @@ async function patchOpencodeCli() {
   await mkdir(dirname(path), { recursive: true });
   await Bun.write(path, `${JSON.stringify(config, null, 2)}\n`);
   console.log(`Updated ${path}`);
-}
-
-async function patchOmp() {
-  const settings = await $`omp config list --scope global --json`.json();
-  if (Object.hasOwn(settings, "title.icons")) return;
-
-  await $`omp config set title.icons emoji`;
 }
 
 const ULANZI_HOOK_NAMES = new Set(["ulanzi-studio", "ai-tool-state-monitor"]);
@@ -420,7 +395,6 @@ const AGENT_PATCHES = [
   { command: "codex", patch: [patchCodex] },
   { command: "pi", patch: [patchPi, patchPiAdvisor, patchPiAdvisorJev, patchPiModels, patchPiRecap] },
   { command: "opencode", patch: [patchOpencode, patchOpencodeCli] },
-  { command: "omp", patch: [patchOmp] },
 ];
 
 /** Patchers of the agents installed here; a CLI missing from PATH means the agent is unused. */
