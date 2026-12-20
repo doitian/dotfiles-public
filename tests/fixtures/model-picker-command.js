@@ -14,6 +14,20 @@ if (tool !== "fzf") {
 if (tool === "fzf") {
   const output = await new Response(Bun.stdin.stream()).text();
   appendFileSync(process.env.PICKER_LOG, JSON.stringify({ tool, args, input: output }) + "\n");
+  const cycles = Number(process.env.PICKER_FZF_SHIFT_TABS ?? 0);
+  const bind = args.find((arg) => arg.startsWith("--bind=shift-tab:transform-header:"));
+  if (cycles > 0 && bind) {
+    const command = bind.slice("--bind=shift-tab:transform-header:".length);
+    for (let index = 0; index < cycles; index++) {
+      const shell = process.platform === "win32" ? "cmd" : (process.env.SHELL || "sh");
+      const shellArgs = process.platform === "win32" ? ["/s", "/c", command] : ["-c", command];
+      const result = Bun.spawnSync([shell, ...shellArgs], { stdout: "pipe", stderr: "pipe" });
+      appendFileSync(
+        process.env.PICKER_LOG,
+        JSON.stringify({ tool: "effort", header: result.stdout.toString(), code: result.exitCode }) + "\n",
+      );
+    }
+  }
   if (process.env.PICKER_FZF_SELECTION !== undefined) {
     console.log(process.env.PICKER_FZF_SELECTION);
     process.exit(0);
@@ -38,6 +52,7 @@ if (tool === "fzf") {
     }
     if (outcome === "empty") {
       if (tool === "pi") console.log("provider  model  context  max-out  thinking  images");
+      if (tool === "omp") console.log(JSON.stringify({ models: [] }));
       process.exit(0);
     }
   }
@@ -48,6 +63,14 @@ if (tool === "fzf") {
     console.log("provider  model  context  max-out  thinking  images");
     for (const model of models) console.log(model.replace("/", "  ") + "  200K  64K  yes  yes");
     console.log("");
+  } else if (tool === "omp") {
+    const entries = models.map((selector) => {
+      const separator = selector.indexOf("/");
+      return separator === -1
+        ? { id: selector, selector }
+        : { provider: selector.slice(0, separator), id: selector.slice(separator + 1), selector };
+    });
+    console.log(JSON.stringify({ models: entries }));
   } else {
     console.log(models.join("\n"));
   }

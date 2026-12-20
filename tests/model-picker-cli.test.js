@@ -5,17 +5,24 @@ import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { removeDir } from "./helpers/remove-dir.js";
 
-const OPENCODE_MODELS = ["test/alpha", "test/shared"];
+const OMP_MODELS = ["test/alpha", "test/shared"];
 const PI_MODELS = ["test/pi-alpha", "test/shared"];
 const CLAUDE_MODELS = ["best", "fable", "opus", "sonnet", "haiku", "opusplan", "default"];
 const ALL_MODELS = [
-  "opencode\ttest/alpha",
-  "opencode\ttest/shared",
+  "omp\ttest/alpha",
+  "omp\ttest/shared",
   "pi\ttest/pi-alpha",
   "pi\ttest/shared",
   ...CLAUDE_MODELS.map((model) => `claude\t${model}`),
 ];
+const EFFORT_LEVELS = ["minimal", "low", "medium", "high", "xhigh", "max"];
 const HOUR_MS = 60 * 60 * 1000;
+
+function shellQuote(value) {
+  return process.platform === "win32"
+    ? `"${String(value).replaceAll('"', '""')}"`
+    : `'${String(value).replaceAll("'", "'\\''")}'`;
+}
 
 test("fa lists models, forwards args, and caches per agent", async () => {
   const dir = await mkdtemp(join(tmpdir(), "fa cli "));
@@ -27,7 +34,7 @@ test("fa lists models, forwards args, and caches per agent", async () => {
       compile: { outfile: compiled },
     });
     expect(build.success).toBe(true);
-    for (const name of ["opencode", "pi", "claude", "fzf"]) await copyFile(compiled, join(dir, name + suffix));
+    for (const name of ["omp", "pi", "claude", "fzf"]) await copyFile(compiled, join(dir, name + suffix));
     const log = join(dir, "calls.jsonl");
     const env = { ...process.env };
     const pathKey = Object.keys(env).find((key) => key.toUpperCase() === "PATH") ?? "PATH";
@@ -42,7 +49,7 @@ test("fa lists models, forwards args, and caches per agent", async () => {
       PICKER_LOG: log,
       XDG_STATE_HOME: stateDir,
       LOCALAPPDATA: stateDir,
-      PICKER_MODELS_OPENCODE: JSON.stringify(OPENCODE_MODELS),
+      PICKER_MODELS_OMP: JSON.stringify(OMP_MODELS),
       PICKER_MODELS_PI: JSON.stringify(PI_MODELS),
     });
 
@@ -62,22 +69,29 @@ test("fa lists models, forwards args, and caches per agent", async () => {
         }),
       );
 
+    const sourcePath = fileURLToPath(new URL("../src/fa.js", import.meta.url));
+    const effortBind = (levels) =>
+      "--bind=shift-tab:transform-header:" +
+      [process.execPath, sourcePath, "--cycle-effort"].map(shellQuote).join(" ");
+
     const cases = [
       {
         args: [],
         selection: "pi\ttest/pi-alpha",
-        listing: ["opencode", "pi"],
+        listing: ["omp", "pi"],
         picker: ALL_MODELS,
         query: "",
+        effortBind: effortBind(EFFORT_LEVELS),
         expect: { tool: "pi", args: ["--model", "test/pi-alpha"] },
       },
       {
-        args: ["-a", "oc", "alpha", "--", "run", "hello"],
-        selection: "opencode\ttest/alpha",
-        listing: ["opencode"],
-        picker: ["opencode\ttest/alpha", "opencode\ttest/shared"],
+        args: ["-a", "omp", "alpha", "--", "run", "hello"],
+        selection: "omp\ttest/alpha",
+        listing: ["omp"],
+        picker: ["omp\ttest/alpha", "omp\ttest/shared"],
         query: "alpha",
-        expect: { tool: "opencode", args: ["run", "--model", "test/alpha", "hello"] },
+        effortBind: effortBind(EFFORT_LEVELS),
+        expect: { tool: "omp", args: ["--model", "test/alpha", "run", "hello"] },
       },
       {
         args: ["--agent=pi", "pi", "alpha"],
@@ -85,15 +99,17 @@ test("fa lists models, forwards args, and caches per agent", async () => {
         listing: ["pi"],
         picker: ["pi\ttest/pi-alpha", "pi\ttest/shared"],
         query: "pi alpha",
+        effortBind: effortBind(EFFORT_LEVELS),
         expect: { tool: "pi", args: ["--model", "test/pi-alpha"] },
       },
       {
         args: ["alpha"],
-        selection: "opencode\ttest/alpha",
-        listing: ["opencode", "pi"],
+        selection: "omp\ttest/alpha",
+        listing: ["omp", "pi"],
         picker: ALL_MODELS,
         query: "alpha",
-        expect: { tool: "opencode", args: ["--standalone"], config: { model: "test/alpha" } },
+        effortBind: effortBind(EFFORT_LEVELS),
+        expect: { tool: "omp", args: ["--model", "test/alpha"] },
       },
       {
         args: ["-a", "pi", "--", "hello"],
@@ -101,6 +117,7 @@ test("fa lists models, forwards args, and caches per agent", async () => {
         listing: ["pi"],
         picker: ["pi\ttest/pi-alpha", "pi\ttest/shared"],
         query: "",
+        effortBind: effortBind(EFFORT_LEVELS),
         expect: { tool: "pi", args: ["--model", "test/pi-alpha", "hello"] },
       },
       {
@@ -121,125 +138,136 @@ test("fa lists models, forwards args, and caches per agent", async () => {
         args: ["alpha"],
         selection: "",
         code: 1,
-        listing: ["opencode", "pi"],
+        listing: ["omp", "pi"],
         picker: ALL_MODELS,
         query: "alpha",
+        effortBind: effortBind(EFFORT_LEVELS),
       },
       {
         args: [],
         prep: clearCache,
         selection: "pi\ttest/pi-alpha",
-        listing: ["opencode", "pi"],
+        listing: ["omp", "pi"],
         picker: ALL_MODELS,
         query: "",
+        effortBind: effortBind(EFFORT_LEVELS),
         expect: { tool: "pi", args: ["--model", "test/pi-alpha"] },
-        expectCache: { opencode: OPENCODE_MODELS, pi: PI_MODELS },
+        expectCache: { omp: OMP_MODELS, pi: PI_MODELS },
       },
       {
         args: [],
         prep: "keep",
-        selection: "opencode\ttest/shared",
+        selection: "omp\ttest/shared",
         listing: [],
         picker: ALL_MODELS,
         query: "",
-        expect: { tool: "opencode", args: ["--standalone"], config: { model: "test/shared" } },
+        effortBind: effortBind(EFFORT_LEVELS),
+        expect: { tool: "omp", args: ["--model", "test/shared"] },
       },
       {
         args: ["-r", "alpha"],
         prep: "keep",
-        selection: "opencode\ttest/alpha",
-        listing: ["opencode", "pi"],
+        selection: "omp\ttest/alpha",
+        listing: ["omp", "pi"],
         picker: ALL_MODELS,
         query: "alpha",
-        expect: { tool: "opencode", args: ["--standalone"], config: { model: "test/alpha" } },
+        effortBind: effortBind(EFFORT_LEVELS),
+        expect: { tool: "omp", args: ["--model", "test/alpha"] },
       },
       {
-        args: ["-a", "opencode"],
-        prep: () => seedCache("opencode", OPENCODE_MODELS, 2 * HOUR_MS),
-        selection: "opencode\ttest/shared",
-        listing: ["opencode"],
-        picker: ["opencode\ttest/alpha", "opencode\ttest/shared"],
+        args: ["-a", "omp"],
+        prep: () => seedCache("omp", OMP_MODELS, 2 * HOUR_MS),
+        selection: "omp\ttest/shared",
+        listing: ["omp"],
+        picker: ["omp\ttest/alpha", "omp\ttest/shared"],
         query: "",
-        expect: { tool: "opencode", args: ["--standalone"], config: { model: "test/shared" } },
-        expectCache: { opencode: OPENCODE_MODELS },
+        effortBind: effortBind(EFFORT_LEVELS),
+        expect: { tool: "omp", args: ["--model", "test/shared"] },
+        expectCache: { omp: OMP_MODELS },
       },
       {
-        args: ["-a", "opencode"],
+        args: ["-a", "omp"],
         prep: "keep",
-        selection: "opencode\ttest/alpha",
+        selection: "omp\ttest/alpha",
         listing: [],
-        picker: ["opencode\ttest/alpha", "opencode\ttest/shared"],
+        picker: ["omp\ttest/alpha", "omp\ttest/shared"],
         query: "",
-        expect: { tool: "opencode", args: ["--standalone"], config: { model: "test/alpha" } },
+        effortBind: effortBind(EFFORT_LEVELS),
+        expect: { tool: "omp", args: ["--model", "test/alpha"] },
       },
       {
         args: [],
         prep: async () => {
-          await seedCache("opencode", OPENCODE_MODELS);
+          await seedCache("omp", OMP_MODELS);
           await rm(cacheFile("pi"), { force: true });
         },
         selection: "pi\ttest/pi-alpha",
         listing: ["pi"],
         picker: ALL_MODELS,
         query: "",
+        effortBind: effortBind(EFFORT_LEVELS),
         expect: { tool: "pi", args: ["--model", "test/pi-alpha"] },
       },
       {
-        args: ["-a", "opencode"],
-        prep: () => Bun.write(cacheFile("opencode"), "{ not json"),
-        selection: "opencode\ttest/alpha",
-        listing: ["opencode"],
-        picker: ["opencode\ttest/alpha", "opencode\ttest/shared"],
+        args: ["-a", "omp"],
+        prep: () => Bun.write(cacheFile("omp"), "{ not json"),
+        selection: "omp\ttest/alpha",
+        listing: ["omp"],
+        picker: ["omp\ttest/alpha", "omp\ttest/shared"],
         query: "",
-        expect: { tool: "opencode", args: ["--standalone"], config: { model: "test/alpha" } },
+        effortBind: effortBind(EFFORT_LEVELS),
+        expect: { tool: "omp", args: ["--model", "test/alpha"] },
       },
       {
-        args: ["-a", "opencode"],
-        sequence: { OPENCODE: ["fail", "ok"] },
-        selection: "opencode\ttest/alpha",
-        listing: ["opencode", "opencode"],
-        picker: ["opencode\ttest/alpha", "opencode\ttest/shared"],
+        args: ["-a", "omp"],
+        sequence: { OMP: ["fail", "ok"] },
+        selection: "omp\ttest/alpha",
+        listing: ["omp", "omp"],
+        picker: ["omp\ttest/alpha", "omp\ttest/shared"],
         query: "",
-        expect: { tool: "opencode", args: ["--standalone"], config: { model: "test/alpha" } },
-        expectCache: { opencode: OPENCODE_MODELS },
+        effortBind: effortBind(EFFORT_LEVELS),
+        expect: { tool: "omp", args: ["--model", "test/alpha"] },
+        expectCache: { omp: OMP_MODELS },
       },
       {
-        args: ["-a", "opencode"],
-        sequence: { OPENCODE: ["empty", "ok"] },
-        selection: "opencode\ttest/shared",
-        listing: ["opencode", "opencode"],
-        picker: ["opencode\ttest/alpha", "opencode\ttest/shared"],
+        args: ["-a", "omp"],
+        sequence: { OMP: ["empty", "ok"] },
+        selection: "omp\ttest/shared",
+        listing: ["omp", "omp"],
+        picker: ["omp\ttest/alpha", "omp\ttest/shared"],
         query: "",
-        expect: { tool: "opencode", args: ["--standalone"], config: { model: "test/shared" } },
-        expectCache: { opencode: OPENCODE_MODELS },
+        effortBind: effortBind(EFFORT_LEVELS),
+        expect: { tool: "omp", args: ["--model", "test/shared"] },
+        expectCache: { omp: OMP_MODELS },
       },
       {
-        args: ["-a", "opencode"],
-        sequence: { OPENCODE: ["empty"] },
+        args: ["-a", "omp"],
+        sequence: { OMP: ["empty"] },
         code: 1,
         stderr: "no models found",
-        listing: ["opencode", "opencode"],
+        listing: ["omp", "omp"],
         picker: null,
-        expectNoCache: "opencode",
+        expectNoCache: "omp",
       },
       {
-        args: ["-a", "opencode"],
-        sequence: { OPENCODE: ["fail"] },
+        args: ["-a", "omp"],
+        sequence: { OMP: ["fail"] },
         code: 1,
         stderr: "models unavailable",
-        listing: ["opencode", "opencode"],
+        listing: ["omp", "omp"],
         picker: null,
-        expectNoCache: "opencode",
+        expectNoCache: "omp",
       },
       {
-        args: ["-a", "opencode"],
-        prep: () => seedCache("opencode", []),
-        selection: "opencode\ttest/alpha",
-        listing: ["opencode"],
-        picker: ["opencode\ttest/alpha", "opencode\ttest/shared"],
+        args: ["-a", "omp"],
+        prep: () => seedCache("omp", []),
+        selection: "omp\ttest/alpha",
+        listing: ["omp"],
+        picker: ["omp\ttest/alpha", "omp\ttest/shared"],
         query: "",
-        expect: { tool: "opencode", args: ["--standalone"], config: { model: "test/alpha" } },
-        expectCache: { opencode: OPENCODE_MODELS },
+        effortBind: effortBind(EFFORT_LEVELS),
+        expect: { tool: "omp", args: ["--model", "test/alpha"] },
+        expectCache: { omp: OMP_MODELS },
       },
       {
         args: ["-a", "claude"],
@@ -247,6 +275,7 @@ test("fa lists models, forwards args, and caches per agent", async () => {
         listing: [],
         picker: CLAUDE_MODELS.map((model) => `claude\t${model}`),
         query: "",
+        effortBind: effortBind(EFFORT_LEVELS),
         expect: { tool: "claude", args: ["--model", "opus"] },
         expectCache: { claude: CLAUDE_MODELS },
       },
@@ -257,14 +286,64 @@ test("fa lists models, forwards args, and caches per agent", async () => {
         listing: [],
         picker: ["claude\tclaude-opus-5-5", "claude\tclaude-sonnet-5-5"],
         query: "",
+        effortBind: effortBind(EFFORT_LEVELS),
         expect: { tool: "claude", args: ["--model", "claude-sonnet-5-5"] },
         expectCache: { claude: ["claude-opus-5-5", "claude-sonnet-5-5"] },
+      },
+      {
+        args: ["-a", "omp"],
+        selection: "omp\ttest/alpha",
+        listing: ["omp"],
+        picker: ["omp\ttest/alpha", "omp\ttest/shared"],
+        query: "",
+        shiftTabs: 3,
+        effortBind: effortBind(EFFORT_LEVELS),
+        expect: { tool: "omp", args: ["--model", "test/alpha", "--thinking", "medium"] },
+        expectHeaders: [
+          "Effort: [minimal] low medium high xhigh max",
+          "Effort: minimal [low] medium high xhigh max",
+          "Effort: minimal low [medium] high xhigh max",
+        ],
+      },
+      {
+        args: ["-a", "claude"],
+        selection: "claude\topus",
+        listing: [],
+        picker: CLAUDE_MODELS.map((model) => `claude\t${model}`),
+        query: "",
+        shiftTabs: 3,
+        effortBind: effortBind(EFFORT_LEVELS),
+        expect: { tool: "claude", args: ["--model", "opus", "--effort", "medium"] },
+        expectHeaders: [
+          "Effort: [minimal] low medium high xhigh max",
+          "Effort: minimal [low] medium high xhigh max",
+          "Effort: minimal low [medium] high xhigh max",
+        ],
+      },
+      {
+        args: ["-a", "omp"],
+        selection: "omp\ttest/alpha",
+        listing: ["omp"],
+        picker: ["omp\ttest/alpha", "omp\ttest/shared"],
+        query: "",
+        shiftTabs: EFFORT_LEVELS.length + 1,
+        effortBind: effortBind(EFFORT_LEVELS),
+        expect: { tool: "omp", args: ["--model", "test/alpha"] },
+        expectHeaders: [
+          "Effort: [minimal] low medium high xhigh max",
+          "Effort: minimal [low] medium high xhigh max",
+          "Effort: minimal low [medium] high xhigh max",
+          "Effort: minimal low medium [high] xhigh max",
+          "Effort: minimal low medium high [xhigh] max",
+          "Effort: minimal low medium high xhigh [max]",
+          "",
+        ],
       },
     ];
 
     for (const scenario of cases) {
       await Bun.write(log, "");
-      for (const key of ["OPENCODE", "PI"]) {
+      for (const key of ["OMP", "PI"]) {
         delete env[`PICKER_SEQUENCE_${key}`];
         await Bun.write(`${log}.${key}.count`, "0");
       }
@@ -276,10 +355,12 @@ test("fa lists models, forwards args, and caches per agent", async () => {
       if (prep !== "keep") await prep();
       if ("selection" in scenario) env.PICKER_FZF_SELECTION = scenario.selection;
       else delete env.PICKER_FZF_SELECTION;
+      if (scenario.shiftTabs) env.PICKER_FZF_SHIFT_TABS = String(scenario.shiftTabs);
+      else delete env.PICKER_FZF_SHIFT_TABS;
       const child = Bun.spawn(
         [
           process.execPath,
-          fileURLToPath(new URL("../src/fa.js", import.meta.url)),
+          sourcePath,
           ...scenario.args,
         ],
         { env, stdin: "ignore", stdout: "pipe", stderr: "pipe" },
@@ -298,7 +379,7 @@ test("fa lists models, forwards args, and caches per agent", async () => {
         .filter(Boolean)
         .map(JSON.parse);
       const listing = calls
-        .filter(({ args }) => args[0] === "models" || args[0] === "--list-models")
+        .filter(({ args }) => args?.[0] === "models" || args?.[0] === "--list-models")
         .map(({ tool }) => tool)
         .sort();
       expect(listing, label).toEqual([...scenario.listing].sort());
@@ -321,9 +402,14 @@ test("fa lists models, forwards args, and caches per agent", async () => {
         "--no-multi",
         "--ignore-case",
         `--history=${join(stateDir, "fzf", "fa-history")}`,
+        scenario.effortBind,
         ...(scenario.query ? [`--query=${scenario.query}`, "--select-1", "--exit-0"] : []),
       ]);
       expect(fzf.input, label).toBe(scenario.picker.join("\n") + "\n");
+      if (scenario.expectHeaders) {
+        const headers = calls.filter(({ tool }) => tool === "effort").map(({ header }) => header);
+        expect(headers, label).toEqual(scenario.expectHeaders);
+      }
       if (scenario.expect) {
         const last = calls.at(-1);
         expect(last.tool, label).toBe(scenario.expect.tool);

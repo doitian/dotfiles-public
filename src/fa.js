@@ -1,7 +1,9 @@
 #!/usr/bin/env bun
-import { readFile, readdir } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { $ } from "bun";
+import { THINKING_EFFORTS } from "./lib/ai-thinking.js";
 import { readCache, writeCache } from "./lib/cache.js";
 import { home, stateDir } from "./lib/env.js";
 import { fzf, queryHistoryFile } from "./lib/fzf.js";
@@ -21,6 +23,7 @@ function output(result) {
 }
 
 const MODEL_CACHE_TTL_MS = 60 * 60 * 1000;
+const EFFORT_LEVELS = THINKING_EFFORTS.filter((level) => level !== "none");
 
 // Claude Code has no model-list command, so these aliases are the fallback when
 // its cached picker catalog is missing.
@@ -61,49 +64,32 @@ async function claudeCatalogModels() {
 
 const AGENTS = [
   {
-    name: "opencode",
-    bin: "opencode",
-    aliases: ["opencode", "oc"],
+    name: "omp",
+    bin: "omp",
+    aliases: ["omp"],
+    efforts: EFFORT_LEVELS,
     async models() {
-      return output(await $`opencode models`.quiet().nothrow())
-        .split("\n")
-        .map((line) => line.trim())
-        .filter(Boolean);
+      const parsed = JSON.parse(output(await $`omp models --json`.quiet().nothrow()));
+      const models = Array.isArray(parsed) ? parsed : parsed?.models;
+      if (!Array.isArray(models)) return [];
+      const ids = models.map((model) => {
+        if (typeof model === "string") return model;
+        if (typeof model?.selector === "string" && model.selector) return model.selector;
+        if (model?.provider && model?.id) return `${model.provider}/${model.id}`;
+        return typeof model?.id === "string" ? model.id : "";
+      });
+      return [...new Set(ids.filter(Boolean))];
     },
-    launch(model, args, env) {
-      if (args[0] === "run" || args[0] === "mini") {
-        return { args: [args[0], "--model", model, ...args.slice(1)], env };
-      }
-      // The TUI has no model flag; an inline config model becomes the default,
-      // but only a private server reads it, so force --standalone.
-      let inline = {};
-      if (env.OPENCODE_CONFIG_CONTENT) {
-        try {
-          inline = JSON.parse(env.OPENCODE_CONFIG_CONTENT);
-        } catch {
-          fail("OPENCODE_CONFIG_CONTENT is not valid JSON");
-        }
-      }
-      env.OPENCODE_CONFIG_CONTENT = JSON.stringify({ ...inline, model });
-      const rest = [...args];
-      const connects = (flag) =>
-        rest.includes(flag) || rest.some((arg) => arg.startsWith(`${flag}=`));
-      if (!rest.includes("--standalone") && !connects("--server")) {
-        rest.unshift("--standalone");
-      }
-      if (connects("--server")) {
-        console.error("fa: note: a shared server keeps its configured model");
-      }
-      if (connects("--continue") || connects("--session") || rest.includes("-c") || rest.includes("-s")) {
-        console.error("fa: note: a continued session keeps its current model");
-      }
-      return { args: rest, env };
+    launch(model, args, effort) {
+      const effortArgs = effort ? ["--thinking", effort] : [];
+      return ["--model", model, ...effortArgs, ...args];
     },
   },
   {
     name: "pi",
     bin: "pi",
     aliases: ["pi"],
+    efforts: EFFORT_LEVELS,
     async models() {
       return output(await $`pi --list-models`.quiet().nothrow())
         .split("\n")
@@ -112,20 +98,23 @@ const AGENTS = [
         .filter(([provider, model]) => provider && model)
         .map(([provider, model]) => `${provider}/${model}`);
     },
-    launch(model, args) {
-      return { args: ["--model", model, ...args] };
+    launch(model, args, effort) {
+      const effortArgs = effort ? ["--thinking", effort] : [];
+      return ["--model", model, ...effortArgs, ...args];
     },
   },
   {
     name: "claude",
     bin: "claude",
     aliases: ["claude"],
+    efforts: EFFORT_LEVELS,
     async models() {
       const models = await claudeCatalogModels();
       return models.length ? models : [...CLAUDE_MODEL_ALIASES];
     },
-    launch(model, args) {
-      return { args: ["--model", model, ...args] };
+    launch(model, args, effort) {
+      const effortArgs = effort ? ["--effort", effort] : [];
+      return ["--model", model, ...effortArgs, ...args];
     },
   },
 ];
@@ -191,8 +180,52 @@ async function listModels(agents, explicit, refresh) {
   return lines;
 }
 
+function effortLevels(agents) {
+  const lists = agents.map((agent) => agent.efforts).filter((list) => list?.length);
+  if (!lists.length) return [];
+  return lists[0].filter((level) => lists.every((list) => list.includes(level)));
+}
+
+function effortHeader(levels, current) {
+  if (!current || current === "none") return "";
+  return `Effort: ${levels.map((level) => (level === current ? `[${level}]` : level)).join(" ")}`;
+}
+
+function shellQuote(value) {
+  const text = String(value);
+  return process.platform === "win32"
+    ? `"${text.replaceAll('"', '""')}"`
+    : `'${text.replaceAll("'", "'\\''")}'`;
+}
+
+function selfCommand(args) {
+  const self = Bun.isStandaloneExecutable || Bun.main.startsWith("/$bunfs/")
+    ? [process.execPath]
+    : [process.execPath, Bun.main];
+  return [...self, ...args];
+}
+
+async function cycleEffort() {
+  const statePath = process.env.FA_EFFORT_STATE;
+  const levels = JSON.parse(process.env.FA_EFFORT_LEVELS || "[]");
+  if (!statePath || !Array.isArray(levels) || !levels.length) process.exit(1);
+  let current = "none";
+  try {
+    current = (await readFile(statePath, "utf8")).trim();
+  } catch { }
+  const index = levels.indexOf(current);
+  const next = index === -1 ? levels[0] : index === levels.length - 1 ? "none" : levels[index + 1];
+  await writeFile(statePath, next);
+  const header = effortHeader(levels, next);
+  if (header) process.stdout.write(header);
+}
+
 async function main() {
   const args = process.argv.slice(2);
+  if (args[0] === "--cycle-effort") {
+    await cycleEffort();
+    return;
+  }
   const separator = args.indexOf("--");
   const before = separator === -1 ? args : args.slice(0, separator);
   const forwarded = separator === -1 ? [] : args.slice(separator + 1);
@@ -211,25 +244,57 @@ async function main() {
   const lines = await listModels(agents, Boolean(option), refresh);
   if (!lines.length) fail("no models found");
 
+  const levels = effortLevels(agents);
+  let effortDir;
+  let effortState;
+  if (levels.length) {
+    effortDir = await mkdtemp(join(tmpdir(), "fa-"));
+    effortState = join(effortDir, "effort");
+    await writeFile(effortState, "none");
+  }
+
   const history = await queryHistoryFile("fa");
   const fzfArgs = ["--no-multi", "--ignore-case", `--history=${history}`];
+  if (levels.length) {
+    const command = selfCommand(["--cycle-effort"]).map(shellQuote).join(" ");
+    fzfArgs.push(`--bind=shift-tab:transform-header:${command}`);
+  }
   if (query) fzfArgs.push(`--query=${query}`, "--select-1", "--exit-0");
-  const { code: pickerCode, stdout } = await fzf(fzfArgs, lines.join("\n") + "\n");
-  const selected = stdout.trim();
-  if (pickerCode !== 0) process.exit(pickerCode);
+
+  const fzfEnv = effortState
+    ? {
+      ...process.env,
+      FA_EFFORT_STATE: effortState,
+      FA_EFFORT_LEVELS: JSON.stringify(levels),
+    }
+    : process.env;
+  let picker;
+  let selectedEffort = "none";
+  try {
+    picker = await fzf(fzfArgs, lines.join("\n") + "\n", fzfEnv);
+    if (effortState) {
+      selectedEffort = await readFile(effortState, "utf8")
+        .then((value) => value.trim())
+        .catch(() => "none");
+    }
+  } finally {
+    if (effortDir) await rm(effortDir, { recursive: true, force: true });
+  }
+
+  const selected = picker.stdout.trim();
+  if (picker.code !== 0) process.exit(picker.code);
   if (!selected) process.exit(1);
 
   const [agentName, model] = selected.split("\t");
   const agent = AGENTS.find((candidate) => candidate.name === agentName);
   if (!agent || !model) fail(`unexpected selection from fzf: ${selected}`);
 
-  const env = { ...process.env };
-  const launch = agent.launch(model, forwarded, env);
-  const child = Bun.spawn([agent.bin, ...launch.args], {
+  const effort = selectedEffort !== "none" && levels.includes(selectedEffort) ? selectedEffort : undefined;
+  const child = Bun.spawn([agent.bin, ...agent.launch(model, forwarded, effort)], {
     stdin: "inherit",
     stdout: "inherit",
     stderr: "inherit",
-    env: launch.env ?? env,
+    env: process.env,
   });
   process.exit(await child.exited);
 }

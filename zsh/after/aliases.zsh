@@ -117,7 +117,6 @@ alias psug="psu | rg"
 alias psag="psa | rg"
 alias oc=opencode
 alias fpi="fa -a pi"
-alias foc="fa -a opencode"
 alias bx="bun x.mjs"
 alias mx="mise x --"
 alias mr="mise run"
