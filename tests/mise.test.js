@@ -75,11 +75,59 @@ test("installer sprite selects the platform's command and shell", async () => {
   expect(task.run.join("\n")).not.toContain(windows ? "| bash" : "Invoke-WebRequest");
 });
 
-test("installer agy selects the platform's official command", async () => {
+test("installer agy skips shell profile edits on every platform", async () => {
+  const result = await sandbox.run(["tasks", "info", "--json", "g:add:agy"]);
+  expect(result.exitCode, result.stderr).toBe(0);
+  const task = JSON.parse(result.stdout);
+  expect(task.shell).toBe(windows
+    ? "pwsh -NoLogo -NoProfile -ExecutionPolicy Bypass -Command"
+    : "bash -c -o errexit -o pipefail");
   const output = await run("run", "--dry-run", "g:add:agy");
-  expect(output).toContain(windows
-    ? "Invoke-RestMethod 'https://antigravity.google/cli/install.ps1' | Invoke-Expression"
-    : "curl -fsSL https://antigravity.google/cli/install.sh | bash");
+  expect(output).toContain(windows ? "Invoke-WebRequest" : 'installer="$(mktemp)"');
+  const script = task.run.join("\n");
+  expect(script).toContain(windows
+    ? "Invoke-WebRequest 'https://antigravity.google/cli/install.ps1'"
+    : "curl -fsSL https://antigravity.google/cli/install.sh");
+  expect(script).toContain("--skip-path --skip-aliases");
+  expect(script).toContain(windows
+    ? "finally { Remove-Item -LiteralPath"
+    : 'bash "$installer"');
+  expect(script).not.toContain(windows ? 'bash "$installer"' : "Invoke-WebRequest");
+});
+
+test.skipIf(windows)("installer agy downloads, patches, runs, and cleans up install.sh", async () => {
+  const recordPath = join(sandbox.project, "agy-install-args.txt");
+  const fakeAgy = join(sandbox.root, "bin", "fake-agy");
+  await writeFile(fakeAgy, `#!/bin/sh\nprintf '%s\n' "$@" > ${JSON.stringify(recordPath)}\n`, { mode: 0o755 });
+  const fakeCurl = join(sandbox.root, "bin", "curl");
+  await writeFile(fakeCurl, `#!/bin/sh
+out=""
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = "-o" ]; then out="$2"; shift 2; else shift; fi
+done
+cat <<'EOF' > "$out"
+#!/bin/bash
+BINARY_PATH=${JSON.stringify(fakeAgy)}
+"$BINARY_PATH" install || true
+EOF
+`, { mode: 0o755 });
+  await run("run", "g:add:agy");
+  const args = (await Bun.file(recordPath).text()).trim().split("\n");
+  expect(args).toEqual(["install", "--skip-path", "--skip-aliases"]);
+});
+
+test.skipIf(windows)("installer agy aborts if install.sh no longer matches expected handoff", async () => {
+  const fakeCurl = join(sandbox.root, "bin", "curl");
+  await writeFile(fakeCurl, `#!/bin/sh
+out=""
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = "-o" ]; then out="$2"; shift 2; else shift; fi
+done
+printf '#!/bin/bash\necho unexpected\n' > "$out"
+`, { mode: 0o755 });
+  const result = await sandbox.run(["run", "g:add:agy"]);
+  expect(result.exitCode).not.toBe(0);
+  expect(result.stderr).toContain("Expected agy install invocation not found in install.sh");
 });
 
 test("g:up alias pulls the local checkouts, chooses the platform updater, and then cleans up", async () => {

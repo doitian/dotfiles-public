@@ -87,8 +87,21 @@ hide = true
 description = "Install Google Antigravity CLI"
 dir = "~"
 shell = "{% if os() == 'windows' %}pwsh -NoLogo -NoProfile -ExecutionPolicy Bypass -Command{% else %}bash -c -o errexit -o pipefail{% endif %}"
-run = "curl -fsSL https://antigravity.google/cli/install.sh | bash"
-run_windows = "Invoke-RestMethod 'https://antigravity.google/cli/install.ps1' | Invoke-Expression"
+run = '''
+installer="$(mktemp)"
+trap 'rm -f "$installer" "$installer.bak"' EXIT
+curl -fsSL https://antigravity.google/cli/install.sh -o "$installer"
+if ! grep -qF '"$BINARY_PATH" install' "$installer"; then
+  echo "Expected agy install invocation not found in install.sh" >&2
+  exit 1
+fi
+sed -i.bak 's/"\$BINARY_PATH" install/"$BINARY_PATH" install --skip-path --skip-aliases/g' "$installer"
+bash "$installer"
+'''
+run_windows = [
+  "Invoke-WebRequest 'https://antigravity.google/cli/install.ps1' -OutFile (Join-Path ([IO.Path]::GetTempPath()) 'agy-install.ps1')",
+  "$installer = Join-Path ([IO.Path]::GetTempPath()) 'agy-install.ps1'; try { & $installer --skip-path --skip-aliases } finally { Remove-Item -LiteralPath $installer -Force -ErrorAction SilentlyContinue }",
+]
 
 [tasks."g:clean:all"]
 hide = true
