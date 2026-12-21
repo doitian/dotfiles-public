@@ -78,6 +78,8 @@ if (tool === "fzf") {
         : { provider: selector.slice(0, separator), id: selector.slice(separator + 1), selector };
     });
     console.log(JSON.stringify({ models: entries }));
+  } else if (tool === "agy") {
+    for (const model of models) console.log(`${model}\tDisplay ${model}`);
   } else {
     console.log(models.join("\n"));
   }

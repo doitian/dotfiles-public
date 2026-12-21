@@ -8,14 +8,17 @@ import { removeDir } from "./helpers/remove-dir.js";
 const OMP_MODELS = ["test/alpha", "test/shared"];
 const PI_MODELS = ["test/pi-alpha", "test/shared"];
 const CLAUDE_MODELS = ["best", "fable", "opus", "sonnet", "haiku", "opusplan", "default"];
+const AGY_MODELS = ["gemini-4-neon-high", "gemini-4-carbon-high"];
 const ALL_MODELS = [
   "omp\ttest/alpha",
   "omp\ttest/shared",
   "pi\ttest/pi-alpha",
   "pi\ttest/shared",
   ...CLAUDE_MODELS.map((model) => `claude\t${model}`),
+  ...AGY_MODELS.map((model) => `agy\t${model}`),
 ];
 const EFFORT_LEVELS = ["minimal", "low", "medium", "high", "xhigh", "max"];
+const AGY_EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"];
 const HOUR_MS = 60 * 60 * 1000;
 
 function shellQuote(value) {
@@ -34,7 +37,7 @@ test("fa lists models, forwards args, and caches per agent", async () => {
       compile: { outfile: compiled },
     });
     expect(build.success).toBe(true);
-    for (const name of ["omp", "pi", "claude", "fzf"]) await copyFile(compiled, join(dir, name + suffix));
+    for (const name of ["omp", "pi", "claude", "agy", "fzf"]) await copyFile(compiled, join(dir, name + suffix));
     const log = join(dir, "calls.jsonl");
     const env = { ...process.env };
     const pathKey = Object.keys(env).find((key) => key.toUpperCase() === "PATH") ?? "PATH";
@@ -51,6 +54,7 @@ test("fa lists models, forwards args, and caches per agent", async () => {
       LOCALAPPDATA: stateDir,
       PICKER_MODELS_OMP: JSON.stringify(OMP_MODELS),
       PICKER_MODELS_PI: JSON.stringify(PI_MODELS),
+      PICKER_MODELS_AGY: JSON.stringify(AGY_MODELS),
     });
 
     const cacheFile = (agent) => join(stateDir, "fa", `${agent}-models.json`);
@@ -78,10 +82,10 @@ test("fa lists models, forwards args, and caches per agent", async () => {
       {
         args: [],
         selection: "pi\ttest/pi-alpha",
-        listing: ["omp", "pi"],
+        listing: ["omp", "pi", "agy"],
         picker: ALL_MODELS,
         query: "",
-        effortBind: effortBind(EFFORT_LEVELS),
+        effortBind: effortBind(AGY_EFFORT_LEVELS),
         expect: { tool: "pi", args: ["--model", "test/pi-alpha"] },
       },
       {
@@ -105,10 +109,10 @@ test("fa lists models, forwards args, and caches per agent", async () => {
       {
         args: ["alpha"],
         selection: "omp\ttest/alpha",
-        listing: ["omp", "pi"],
+        listing: ["omp", "pi", "agy"],
         picker: ALL_MODELS,
         query: "alpha",
-        effortBind: effortBind(EFFORT_LEVELS),
+        effortBind: effortBind(AGY_EFFORT_LEVELS),
         expect: { tool: "omp", args: ["--model", "test/alpha"] },
       },
       {
@@ -138,21 +142,21 @@ test("fa lists models, forwards args, and caches per agent", async () => {
         args: ["alpha"],
         selection: "",
         code: 1,
-        listing: ["omp", "pi"],
+        listing: ["omp", "pi", "agy"],
         picker: ALL_MODELS,
         query: "alpha",
-        effortBind: effortBind(EFFORT_LEVELS),
+        effortBind: effortBind(AGY_EFFORT_LEVELS),
       },
       {
         args: [],
         prep: clearCache,
         selection: "pi\ttest/pi-alpha",
-        listing: ["omp", "pi"],
+        listing: ["omp", "pi", "agy"],
         picker: ALL_MODELS,
         query: "",
-        effortBind: effortBind(EFFORT_LEVELS),
+        effortBind: effortBind(AGY_EFFORT_LEVELS),
         expect: { tool: "pi", args: ["--model", "test/pi-alpha"] },
-        expectCache: { omp: OMP_MODELS, pi: PI_MODELS },
+        expectCache: { omp: OMP_MODELS, pi: PI_MODELS, agy: AGY_MODELS },
       },
       {
         args: [],
@@ -161,17 +165,17 @@ test("fa lists models, forwards args, and caches per agent", async () => {
         listing: [],
         picker: ALL_MODELS,
         query: "",
-        effortBind: effortBind(EFFORT_LEVELS),
+        effortBind: effortBind(AGY_EFFORT_LEVELS),
         expect: { tool: "omp", args: ["--model", "test/shared"] },
       },
       {
         args: ["-r", "alpha"],
         prep: "keep",
         selection: "omp\ttest/alpha",
-        listing: ["omp", "pi"],
+        listing: ["omp", "pi", "agy"],
         picker: ALL_MODELS,
         query: "alpha",
-        effortBind: effortBind(EFFORT_LEVELS),
+        effortBind: effortBind(AGY_EFFORT_LEVELS),
         expect: { tool: "omp", args: ["--model", "test/alpha"] },
       },
       {
@@ -199,13 +203,14 @@ test("fa lists models, forwards args, and caches per agent", async () => {
         args: [],
         prep: async () => {
           await seedCache("omp", OMP_MODELS);
+          await seedCache("agy", AGY_MODELS);
           await rm(cacheFile("pi"), { force: true });
         },
         selection: "pi\ttest/pi-alpha",
         listing: ["pi"],
         picker: ALL_MODELS,
         query: "",
-        effortBind: effortBind(EFFORT_LEVELS),
+        effortBind: effortBind(AGY_EFFORT_LEVELS),
         expect: { tool: "pi", args: ["--model", "test/pi-alpha"] },
       },
       {
@@ -339,11 +344,61 @@ test("fa lists models, forwards args, and caches per agent", async () => {
           "",
         ],
       },
+      {
+        args: ["-a", "agy", "--", "-p", "hello"],
+        selection: "agy\tgemini-4-neon-high",
+        listing: ["agy"],
+        picker: AGY_MODELS.map((model) => `agy\t${model}`),
+        query: "",
+        effortBind: effortBind(AGY_EFFORT_LEVELS),
+        expect: { tool: "agy", args: ["--model", "gemini-4-neon-high", "-p", "hello"] },
+        expectCache: { agy: AGY_MODELS },
+      },
+      {
+        args: ["-a", "agy"],
+        selection: "agy\tgemini-4-carbon-high",
+        listing: ["agy"],
+        picker: AGY_MODELS.map((model) => `agy\t${model}`),
+        query: "",
+        shiftTabs: 2,
+        effortBind: effortBind(AGY_EFFORT_LEVELS),
+        expect: { tool: "agy", args: ["--model", "gemini-4-carbon-high", "--effort", "medium"] },
+        expectHeaders: [
+          "Effort: [low] medium high xhigh max",
+          "Effort: low [medium] high xhigh max",
+        ],
+      },
+      {
+        args: ["-a", "agy"],
+        sequence: { AGY: ["fail", "ok"] },
+        selection: "agy\tgemini-4-neon-high",
+        listing: ["agy", "agy"],
+        picker: AGY_MODELS.map((model) => `agy\t${model}`),
+        query: "",
+        effortBind: effortBind(AGY_EFFORT_LEVELS),
+        expect: { tool: "agy", args: ["--model", "gemini-4-neon-high"] },
+        expectCache: { agy: AGY_MODELS },
+      },
+      {
+        args: [],
+        selection: "agy\tgemini-4-neon-high",
+        listing: ["omp", "pi", "agy"],
+        picker: ALL_MODELS,
+        query: "",
+        shiftTabs: 3,
+        effortBind: effortBind(AGY_EFFORT_LEVELS),
+        expect: { tool: "agy", args: ["--model", "gemini-4-neon-high", "--effort", "high"] },
+        expectHeaders: [
+          "Effort: [low] medium high xhigh max",
+          "Effort: low [medium] high xhigh max",
+          "Effort: low medium [high] xhigh max",
+        ],
+      },
     ];
 
     for (const scenario of cases) {
       await Bun.write(log, "");
-      for (const key of ["OMP", "PI"]) {
+      for (const key of ["OMP", "PI", "AGY"]) {
         delete env[`PICKER_SEQUENCE_${key}`];
         await Bun.write(`${log}.${key}.count`, "0");
       }
