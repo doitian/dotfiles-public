@@ -56,7 +56,8 @@ session ("use pi, review with X") holds for every later item: don't ask again.
 - **The task.** A tracker link or a written description: whatever the worker needs to start. Its limits belong to
   it: what is out of scope, which versions or platforms count, what the user has already decided.
 - **Worker agent and model**, e.g. `claude` with `opus`, `codex` with `gpt-6.1-sol`, `pi` with `<provider>/<id>`,
-  `omp` with `<provider>/<id>` or a role such as `@slow`, `opencode`. Use one of `hc templates` only if one fits.
+  `omp` with `<provider>/<id>` or a role such as `@slow`, `agy` with a model from `agy models` minus its effort suffix (`gemini-4-neon`), `opencode`. Use one
+  of `hc templates` only if one fits.
 - **Review**: either a local **agent** (which agent and model; a different model from the worker's catches more), or an
   **online** reviewer: the bot's login (e.g. `copilot`, `coderabbitai`), and whether it reviews on its own or must
   be asked (by `gh pr edit <n> --add-reviewer <login>` or a comment such as `@coderabbitai review`). When the user
@@ -125,6 +126,7 @@ reports.
 flow launch <slug> --role worker --agent claude --model opus --task-file <file>
 flow launch <slug> --role worker --agent pi --model <provider>/<id> --task-file <file>
 flow launch <slug> --role worker --agent omp --model <provider>/<id> --arg --thinking --arg <level> --task-file <file>
+flow launch <slug> --role worker --agent agy --model <m> --arg --effort --arg <level> --task-file <file>
 flow launch <slug> --role worker --agent codex --model <m> --arg <codex flag> --task-file <file>
 flow launch <slug> --role worker --template <name> --task-file <file>
 ```
@@ -143,8 +145,11 @@ gets the next tab. Each agent gets what it needs to run unattended in a new work
 `--permission-mode auto` unless you pass `--mode`,
 and its worktree written into `~/.claude.json` as trusted, since Claude's folder-trust dialog has no flag and would
 hold the first message; pi `--approve`, which trusts the folder, unless you pass `--arg --no-approve`; omp
-`--approval-mode yolo` unless you pass `--mode` (omp has no folder-trust prompt); codex `--no-daemon`. Use `--arg`
-for other flags (repeatable). The worker must be able to commit, push, and run `gh` without a person.
+`--approval-mode yolo` unless you pass `--mode` (omp has no folder-trust prompt); codex `--no-daemon`; agy
+`--dangerously-skip-permissions`, `--mode auto` unless you pass `--mode`, `-i` before the message, and session-only
+`--settings` that trust the worktree and allow `hc`, `hc-inbox-cli`, `git` and `gh` commands, since agy still asks
+before those without an allow rule (your own `--arg --settings=<file>` replaces them). An agy worker can still block on
+another command auto mode judges irreversible: answer it on its screen or tell the user. Use `--arg` for other flags (repeatable). The worker must be able to commit, push, and run `gh` without a person.
 
 The task is kept beside the state file, and the reviewer gets it too. To send a whole first message of your own
 instead, pass `--message-file <file>`: its `{{...}}` placeholders are filled the same way. Read `warnings` in the
@@ -215,7 +220,11 @@ The PR must be reviewed on its current head before it can be `ready`.
   flow launch <slug> --role reviewer --agent claude --model <m> --arg --disallowedTools=Edit,NotebookEdit,Agent --arg --effort --arg <e>
   flow launch <slug> --role reviewer --agent grok --model <m> --arg --no-subagents --arg --permission-mode --arg auto --arg --effort --arg <e>
   flow launch <slug> --role reviewer --agent omp --model <provider>/<id> --arg --tools=read,grep,glob,bash,lsp,web_search --arg --thinking --arg <e>
+  flow launch <slug> --role reviewer --agent agy --model <m> --arg --effort --arg <e>
   ```
+
+  agy has no flag that removes tools: for a reviewer, `launch` adds a deny on writing the worktree to its generated
+  settings instead. Pass only `--effort` from the cross-model table's agy row: `launch` adds the rest.
 
   `launch` reads the PR's number and head itself and sends `references/reviewer.md` with the task the worker got.
   The reviewer reviews the head commit, posts one review with inline comments, and ends the body with a

@@ -478,6 +478,38 @@ test("agentArgv builds each agent's command", () => {
     "do it",
   ]);
   expect(agentArgv({ agent: "pi", args: ["--no-approve"] }, "do it")).toEqual(["pi", "--no-approve", "do it"]);
+
+  const worker = agentArgv({ agent: "agy", model: "gemini-4-neon", mode: "auto", cwd: "/no/such/wt", role: "worker", args: ["--effort", "high"] }, "do it");
+  expect(worker).toEqual([
+    "agy",
+    "--dangerously-skip-permissions",
+    "--mode",
+    "auto",
+    "--settings",
+    expect.any(String),
+    "--model",
+    "gemini-4-neon",
+    "--effort",
+    "high",
+    "-i",
+    "do it",
+  ]);
+  expect(JSON.parse(worker[5])).toEqual({
+    trustedWorkspaces: ["/no/such/wt"],
+    permissions: { allow: ["command(hc)", "command(hc-inbox-cli)", "command(git)", "command(gh)"] },
+  });
+
+  const reviewer = agentArgv({ agent: "agy", mode: "accept-edits", cwd: "/no/such/wt", role: "reviewer" }, "review it");
+  expect(reviewer.slice(0, 4)).toEqual(["agy", "--dangerously-skip-permissions", "--mode", "accept-edits"]);
+  expect(JSON.parse(reviewer[5]).permissions.deny).toEqual(["write_file(/no/such/wt)"]);
+
+  expect(agentArgv({ agent: "agy", cwd: "/no/such/wt", args: ["--settings=/tmp/s.json"] }, "do it")).toEqual([
+    "agy",
+    "--dangerously-skip-permissions",
+    "--settings=/tmp/s.json",
+    "-i",
+    "do it",
+  ]);
 });
 
 test("reviewData keeps each thread's review, its first comment and its replies", () => {

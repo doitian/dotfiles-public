@@ -92,10 +92,12 @@ hc run --bg --name xreview --cwd "$PWD" -- <command from the table> "$MSG"
 | `grok` | `grok --no-subagents --permission-mode auto -m <m> --effort <e>` |
 | `pi` | `pi --approve -xt edit --model <provider>/<id> --thinking <e>` |
 | `omp` | `omp --approval-mode yolo --tools=read,grep,glob,bash,lsp,web_search --model <provider>/<id> --thinking <e>` |
+| `agy` | `agy --dangerously-skip-permissions --mode auto --settings <dir>/agy.json --model <m> --effort <e> -i` |
 | `opencode` | `opencode mini --standalone --model <provider>/<id> --prompt` |
 | `codex` | `codex --no-daemon --approve-for-me -m <m> -c model_reasoning_effort=<e>` |
 
-`opencode mini` has no effort flag: if an effort is set, say in that line that it isn't applied.
+`opencode mini` has no effort flag: if an effort is set, say in that line that it isn't applied. For `agy`, first
+write the settings file in [references/agy.md](references/agy.md).
 
 Codex's sandbox blocks `hc`. The brief tells the reviewer to request approval for its `hc send`, and `--approve-for-me`
 has that request reviewed automatically. Don't open the sandbox to hc's folder or socket instead: through them the

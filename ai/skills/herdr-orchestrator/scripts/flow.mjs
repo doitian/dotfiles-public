@@ -24,8 +24,10 @@ const USAGE = `usage: bun flow.mjs <command> [options]
       the reviewer. --message-file: a whole first message of your own, in place of the reference.
       --user-terminal: where the worker asks for user action without hc-inbox (default: HC_TERMINAL_ID).
       Reports still go to the launching terminal. A claude agent's worktree is first marked trusted
-      in ~/.claude.json, so its folder-trust dialog can't hold the first message. --mode: claude's
-      --permission-mode (default auto) or omp's --approval-mode (default yolo).
+      in ~/.claude.json, so its folder-trust dialog can't hold the first message. An agy agent gets
+      session --settings that trust the worktree and allow hc, git and gh, plus a deny on writing
+      it for a reviewer. --mode: claude's --permission-mode (default auto), omp's --approval-mode
+      (default yolo) or agy's --mode (default auto).
   status SLUG      The PR's state and what to do next, as JSON.
   watch SLUG [--interval S] [--timeout S]
       Re-check every S seconds (default 60) until there is something to act on or the state changes;
@@ -233,9 +235,33 @@ export function nameSpace(id, name, { exec = run, tries = 20, delay = 250 } = {}
 
 // ---------------------------------------------------------------- launch
 
-export function agentArgv({ agent, model, mode, args = [], template }, message) {
+// agy asks whether to trust a new folder, and --dangerously-skip-permissions alone still leaves it asking before hc, git
+// push and the like: only allow rules for those commands get past it, and only in auto mode. These settings last for
+// the session only, so the user's own file is never changed.
+export function agySettings(dir, role) {
+  const dirs = [...new Set([dir, realPathOr(dir)])];
+  return {
+    trustedWorkspaces: dirs,
+    permissions: {
+      allow: ['command(hc)', 'command(hc-inbox-cli)', 'command(git)', 'command(gh)'],
+      ...(role === 'reviewer' ? { deny: dirs.map((d) => `write_file(${d})`) } : {}),
+    },
+  };
+}
+
+function realPathOr(dir) {
+  try { return realpathSync(dir); } catch { return dir; }
+}
+
+export function agentArgv({ agent, model, mode, args = [], template, cwd, role }, message) {
   if (template) return [template, message];
   if (agent === 'opencode') return ['opencode', ...(model ? ['mini', '--model', model] : []), ...args, '--prompt', message];
+  if (agent === 'agy') {
+    const own = args.some((a) => a === '--settings' || a.startsWith('--settings='));
+    return ['agy', '--dangerously-skip-permissions', ...(mode ? ['--mode', mode] : []),
+      ...(own || !cwd ? [] : ['--settings', JSON.stringify(agySettings(cwd, role))]),
+      ...(model ? ['--model', model] : []), ...args, '-i', message];
+  }
   // pi asks whether to trust a folder it hasn't seen, and a new worktree is one: unanswered, the first message is lost.
   const trust = agent === 'pi' && !args.some((a) => ['--approve', '-a', '--no-approve', '-na'].includes(a));
   const pre = agent === 'codex' ? ['--no-daemon']
@@ -341,8 +367,8 @@ function cmdLaunch(opts, repo) {
   if (role === 'worker' && state.agentGit?.ok === false) warnings.push(state.agentGit.note);
 
   // Nobody is at the agent's screen to approve its tool calls. omp has no folder-trust prompt, only tool approval.
-  const mode = opts.mode ?? (opts.agent === 'claude' ? 'auto' : opts.agent === 'omp' ? 'yolo' : undefined);
-  const argv = agentArgv({ agent: opts.agent, model: opts.model, mode, args: opts.args, template: opts.template }, message);
+  const mode = opts.mode ?? { claude: 'auto', omp: 'yolo', agy: 'auto' }[opts.agent];
+  const argv = agentArgv({ agent: opts.agent, model: opts.model, mode, args: opts.args, template: opts.template, cwd: state.worktree, role }, message);
   const name = role === 'worker' ? state.slug : `${state.slug}-rv`;
   if (opts.agent === 'claude' && !opts.template) {
     const untrusted = trustClaudeFolder(state.worktree);
