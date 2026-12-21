@@ -163,6 +163,15 @@ test("windows updater plans scoop and the shared tool steps", () => {
   ]);
 });
 
+test.each([
+  ["linux", linuxPlan],
+  ["macos", macosPlan],
+  ["windows", windowsPlan],
+])("%s updater runs agy update only when agy is available", (_platform, plan) => {
+  expect(plan((cmd) => cmd === "agy").map((step) => step.args)).toEqual([["agy", "update"]]);
+  expect(plan(() => false)).toEqual([]);
+});
+
 test("plugin updates follow pi, opencode, then claude", () => {
   expect(pluginCommands(() => true)).toEqual(["pi", "opencode", "claude"]);
   expect(pluginCommands((cmd) => cmd === "opencode")).toEqual(["opencode"]);

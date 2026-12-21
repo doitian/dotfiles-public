@@ -14,6 +14,7 @@ export function updatePlan(which = (cmd) => Bun.which(cmd)) {
   if (which("pi") || which("opencode") || which("claude")) {
     steps.push(step(["mise", "run", "g:up:plugins"], 45_000));
   }
+  if (which("agy")) steps.push(step(["agy", "update"], 20_000));
   return steps;
 }
 

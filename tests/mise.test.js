@@ -75,6 +75,13 @@ test("installer sprite selects the platform's command and shell", async () => {
   expect(task.run.join("\n")).not.toContain(windows ? "| bash" : "Invoke-WebRequest");
 });
 
+test("installer agy selects the platform's official command", async () => {
+  const output = await run("run", "--dry-run", "g:add:agy");
+  expect(output).toContain(windows
+    ? "Invoke-RestMethod 'https://antigravity.google/cli/install.ps1' | Invoke-Expression"
+    : "curl -fsSL https://antigravity.google/cli/install.sh | bash");
+});
+
 test("g:up alias pulls the local checkouts, chooses the platform updater, and then cleans up", async () => {
   const output = await run("run", "--dry-run", "g:up");
   const repos = "g-up-repos";
