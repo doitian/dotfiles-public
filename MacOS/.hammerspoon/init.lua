@@ -42,13 +42,13 @@ local function markModifierUse()
   return false
 end
 
--- Left-Option+m prefix, then h/l/j/k tiles the focused window to a screen half.
+-- Left-Option+m prefix: h/l/j/k tiles the focused window; 1/2 focuses or opens an app.
 
 local LEFT_ALT_KEYCODE = 58
 local M_KEYCODE = 46
 local leftAltDown = false
 
-local tileModal = hs.hotkey.modal.new()
+local leaderModal = hs.hotkey.modal.new()
 
 local TILES = {
   h = hs.geometry.rect(0, 0, 0.5, 1),
@@ -57,31 +57,42 @@ local TILES = {
   k = hs.geometry.rect(0, 0, 1, 0.5),
 }
 
+local APPS = {
+  ["1"] = "Herdr",
+  ["2"] = "Dia",
+}
+
 local function tile(unitRect)
   local win = hs.window.focusedWindow()
   if win then
     win:moveToUnit(unitRect)
   end
-  tileModal:exit()
+  leaderModal:exit()
 end
 
 for key, rect in pairs(TILES) do
-  tileModal:bind({}, key, function()
+  leaderModal:bind({}, key, function()
     tile(rect)
   end)
 end
-tileModal:bind({}, "escape", function()
-  tileModal:exit()
+for key, app in pairs(APPS) do
+  leaderModal:bind({}, key, function()
+    leaderModal:exit()
+    hs.application.launchOrFocus(app)
+  end)
+end
+leaderModal:bind({}, "escape", function()
+  leaderModal:exit()
 end)
 
-local tileTimeout = hs.timer.delayed.new(3, function()
-  tileModal:exit()
+local leaderTimeout = hs.timer.delayed.new(3, function()
+  leaderModal:exit()
 end)
-function tileModal:entered()
-  tileTimeout:start()
+function leaderModal:entered()
+  leaderTimeout:start()
 end
-function tileModal:exited()
-  tileTimeout:stop()
+function leaderModal:exited()
+  leaderTimeout:stop()
 end
 
 -- Option+Shift+Control+p: fuzzy-search gopass entries and copy the password.
@@ -351,8 +362,8 @@ local function handle(event)
   if eventType == EVENT_TYPES.keyDown and leftAltDown and event:getKeyCode() == M_KEYCODE then
     local flags = event:getFlags()
     if not (flags.cmd or flags.ctrl or flags.shift) then
-      tileModal:enter()
-      hs.alert.show("tile: h/l/j/k", 0.5)
+      leaderModal:enter()
+      hs.alert.show("tile: h/l/j/k | 1: Herdr | 2: Dia", 0.5)
       return true
     end
   end
