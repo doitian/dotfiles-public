@@ -83,9 +83,18 @@ afterEach(async () => {
   await rm(home, { recursive: true, force: true });
 });
 
-async function run(args, cwd) {
+async function run(args, cwd, env) {
   const proc = Bun.spawn([process.execPath, script, ...args], {
-    env: { ...process.env, HOME: home, USERPROFILE: home },
+    env: {
+      ...process.env,
+      HOME: home,
+      USERPROFILE: home,
+      OMP_PROFILE: "",
+      PI_PROFILE: "",
+      PI_CONFIG_DIR: "",
+      PI_CODING_AGENT_DIR: "",
+      ...env,
+    },
     cwd,
     stdout: "pipe",
     stderr: "pipe",
@@ -291,6 +300,125 @@ test("project scope resolves to the repo root from a subdirectory", async () => 
 
   expect(await Bun.file(join(root, ".mcp.json")).exists()).toBe(true);
   expect(await Bun.file(join(sub, ".mcp.json")).exists()).toBe(false);
+});
+
+const newAgentCases = [
+  [
+    "omp",
+    ".omp/agent/mcp.json",
+    ".omp/mcp.json",
+    { type: "http", url: remote.url, headers: { Authorization: "Bearer ${TC002_TOKEN}" } },
+    { enabled: false },
+    { instructions: false },
+  ],
+  [
+    "agy",
+    ".gemini/config/mcp_config.json",
+    ".agents/mcp_config.json",
+    {
+      command: "bunx",
+      args: [
+        "mcp-remote", remote.url, "--allow-http", "--header", "Authorization:Bearer ${TC002_TOKEN}",
+        "--transport", "http-only",
+      ],
+    },
+    { disabled: true },
+    { disabledTools: ["write"] },
+  ],
+];
+
+test.each(newAgentCases)("%s toggles a templated server in user and project configs", async (
+  agent, userPath, workspacePath, entry, disabled, custom,
+) => {
+  const root = await projectDir();
+  const cwd = join(root, "packages", "app");
+  await mkdir(join(root, ".git"));
+  await mkdir(cwd, { recursive: true });
+
+  for (const [scope, path] of [
+    [["--project"], join(root, workspacePath)],
+    [[], join(home, userPath)],
+  ]) {
+    const invoke = async (action, status) => {
+      expect(await run([...scope, action, agent, "tc"], cwd, { TC002_TOKEN: "test-token" }))
+        .toEqual({ code: 0, stdout: `${agent}: tc mcp ${status}\n`, stderr: "" });
+    };
+    await invoke("status", "not configured");
+    await invoke("disable", "not configured");
+    expect(await Bun.file(path).exists()).toBe(false);
+    await invoke("enable", "enabled");
+    const config = JSON.parse(await readFile(path, "utf8"));
+    expect(config.mcpServers.tc).toEqual(entry);
+    Object.assign(config.mcpServers.tc, custom);
+    const content = JSON.stringify(config);
+    await writeFile(path, content);
+    await invoke("enable", "already enabled");
+    expect(await readFile(path, "utf8")).toBe(content);
+    await invoke("status", "enabled");
+    await invoke("disable", "disabled");
+    await invoke("disable", "already disabled");
+    await invoke("status", "disabled");
+    expect(JSON.parse(await readFile(path, "utf8")).mcpServers.tc)
+      .toEqual({ ...entry, ...disabled, ...custom });
+    await invoke("enable", "enabled");
+    expect(JSON.parse(await readFile(path, "utf8")).mcpServers.tc).toEqual({ ...entry, ...custom });
+  }
+
+  expect(await Bun.file(join(cwd, workspacePath)).exists()).toBe(false);
+});
+
+test("omp uses the selected profile and respects its server overrides", async () => {
+  const env = { OMP_PROFILE: "work", PI_CONFIG_DIR: ".custom-omp", PI_CODING_AGENT_DIR: join(home, "override") };
+  const path = join(home, ".custom-omp/profiles/work/agent/mcp.json");
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, JSON.stringify({
+    mcpServers: { tc: { type: "http", url: remote.url, enabled: false } },
+    disabledServers: ["tc", "other"],
+    enabledServers: ["tc"],
+  }));
+
+  expect((await run(["status", "omp", "tc"], home, env)).stdout).toBe("omp: tc mcp disabled\n");
+  expect((await run(["enable", "omp", "tc"], home, env)).stdout).toBe("omp: tc mcp enabled\n");
+  expect(JSON.parse(await readFile(path, "utf8")).disabledServers).toEqual(["other"]);
+  expect((await run(["disable", "omp", "tc"], home, env)).stdout).toBe("omp: tc mcp disabled\n");
+  expect((await run(["status", "omp", "tc"], home, env)).stdout).toBe("omp: tc mcp disabled\n");
+  expect(JSON.parse(await readFile(path, "utf8")).enabledServers).toBeUndefined();
+  expect(await Bun.file(join(env.PI_CODING_AGENT_DIR, "mcp.json")).exists()).toBe(false);
+});
+
+test("agy writes native HTTP and stdio entries without OpenCode transport fields", async () => {
+  const templatePath = join(home, ".dotfiles/repos/public/ai/mcp.jsonc");
+  const path = join(home, ".gemini/config/mcp_config.json");
+  const url = "https://example.com/mcp";
+  await writeFile(templatePath, JSON.stringify({ mcp: { servers: {
+    tc: remote,
+    local: { type: "local", command: ["bun", "server.js"], environment: { MODE: "local" } },
+  } } }));
+  expect((await run(["enable", "agy", "tc"])).code).toBe(0);
+  await writeFile(templatePath, JSON.stringify({ mcp: { servers: {
+    tc: { type: "remote", url },
+    local: { type: "local", command: ["bun", "server.js"], environment: { MODE: "local" } },
+  } } }));
+  expect((await run(["enable", "agy", "tc"])).code).toBe(0);
+  expect((await run(["enable", "agy", "local"])).code).toBe(0);
+  expect(JSON.parse(await readFile(path, "utf8")).mcpServers).toEqual({
+    tc: { serverUrl: url },
+    local: { command: "bun", args: ["server.js"], env: { MODE: "local" } },
+  });
+});
+
+test("omp supports legacy SSE while agy rejects it without writing a config", async () => {
+  const sse = { type: "sse", url: "https://example.com/sse" };
+  await writeFile(join(home, ".dotfiles/repos/public/ai/mcp.jsonc"), JSON.stringify({
+    mcp: { servers: { tc: sse } },
+  }));
+  expect((await run(["enable", "omp", "tc"])).code).toBe(0);
+  expect(JSON.parse(await readFile(join(home, ".omp/agent/mcp.json"), "utf8")).mcpServers.tc)
+    .toEqual(sse);
+  const result = await run(["enable", "agy", "tc"]);
+  expect(result.code).toBe(1);
+  expect(result.stderr).toContain("agy does not support legacy sse");
+  expect(await Bun.file(join(home, ".gemini/config/mcp_config.json")).exists()).toBe(false);
 });
 
 test("project scope warns before dropping JSONC comments", async () => {

@@ -240,7 +240,7 @@ usage = '''
 arg "<action>" help="Action to perform" {
   choices "enable" "disable" "status"
 }
-arg "<agent>" help="Code agent (opencode, claude-desktop, claude-code, pi)"
+arg "<agent>" help="Code agent (opencode, claude-desktop, claude-code, pi, omp, agy)"
 arg "<name>" help="MCP server name"
 '''
 run = "g-mcp {{usage.action}} {{usage.agent}} {{usage.name}}"
@@ -253,7 +253,7 @@ usage = '''
 arg "<action>" help="Action to perform" {
   choices "enable" "disable" "status"
 }
-arg "<agent>" help="Code agent (opencode, claude-code, pi)"
+arg "<agent>" help="Code agent (opencode, claude-code, pi, omp, agy)"
 arg "<name>" help="MCP server name"
 '''
 run = "g-mcp --project {{usage.action}} {{usage.agent}} {{usage.name}}"

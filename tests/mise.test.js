@@ -229,14 +229,14 @@ test("pi plugin removal is project-scoped", async () => {
     .toEqual(["remove", "-l", "git:github.com/EveryInc/compound-engineering-plugin"]);
 });
 
-test("g:mcp forwards valid arguments", async () => {
-  expect(await run("run", "--dry-run", "g:mcp", "status", "claude-code", "test-server"))
-    .toContain("g-mcp status claude-code test-server");
+test.each(["claude-code", "omp", "agy"])("g:mcp forwards valid arguments for %s", async (agent) => {
+  expect(await run("run", "--dry-run", "g:mcp", "status", agent, "test-server"))
+    .toContain(`g-mcp status ${agent} test-server`);
 });
 
-test("p:mcp forwards valid arguments with project scope", async () => {
-  expect(await run("run", "--dry-run", "p:mcp", "status", "claude-code", "test-server"))
-    .toContain("g-mcp --project status claude-code test-server");
+test.each(["claude-code", "omp", "agy"])("p:mcp forwards valid arguments with project scope for %s", async (agent) => {
+  expect(await run("run", "--dry-run", "p:mcp", "status", agent, "test-server"))
+    .toContain(`g-mcp --project status ${agent} test-server`);
 });
 
 test.each([

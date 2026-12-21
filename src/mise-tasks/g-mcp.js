@@ -10,9 +10,10 @@ const TEMPLATE = join(
   ".dotfiles/repos/public/ai/mcp.jsonc",
 );
 
-const AGENTS = ["opencode", "claude-desktop", "claude-code", "pi"];
+const AGENTS = ["opencode", "claude-desktop", "claude-code", "pi", "omp", "agy"];
 const ACTIONS = ["enable", "disable", "status"];
 const PI_SCHEMA = "https://pi.dev/schemas/mcp.schema.json";
+const OMP_SCHEMA = "https://raw.githubusercontent.com/can1357/oh-my-pi/main/packages/coding-agent/src/config/mcp-schema.json";
 const OPENCODE_PROJECT_FILES = [
   "opencode.jsonc",
   "opencode.json",
@@ -36,6 +37,23 @@ function claudeDesktopConfigPath() {
     );
   }
   return join(h, ".config", "Claude", "claude_desktop_config.json");
+}
+
+function ompUserConfigPath() {
+  const { OMP_PROFILE, PI_PROFILE, PI_CONFIG_DIR, PI_CODING_AGENT_DIR } = process.env;
+  const profile = (OMP_PROFILE ?? PI_PROFILE)?.trim();
+  const root = join(home(), PI_CONFIG_DIR || ".omp");
+  if (profile && profile !== "default") {
+    if (
+      !/^[a-z0-9][a-z0-9._-]{0,63}$/.test(profile) ||
+      profile.endsWith(".") ||
+      /^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/.test(profile)
+    ) {
+      throw new Error(`Invalid OMP profile: ${profile}`);
+    }
+    return join(root, "profiles", profile, "agent", "mcp.json");
+  }
+  return join(PI_CODING_AGENT_DIR || join(root, "agent"), "mcp.json");
 }
 
 function agentConfig(agent) {
@@ -70,6 +88,18 @@ function agentConfig(agent) {
       style: "pi",
     };
   }
+  if (agent === "omp") {
+    return {
+      path: ompUserConfigPath(),
+      defaultConfig: { $schema: OMP_SCHEMA },
+      key: "mcpServers",
+      style: "omp",
+      ompUser: true,
+    };
+  }
+  if (agent === "agy") {
+    return { path: join(home(), ".gemini/config/mcp_config.json"), defaultConfig: {}, key: "mcpServers", style: "agy" };
+  }
   return null;
 }
 
@@ -101,6 +131,12 @@ function projectAgentConfig(agent, cwd = process.cwd()) {
   }
   if (agent === "pi") {
     return { path: join(root, ".pi/mcp.json"), defaultConfig: { $schema: PI_SCHEMA }, key: "mcpServers", style: "pi" };
+  }
+  if (agent === "omp") {
+    return { path: join(root, ".omp/mcp.json"), defaultConfig: { $schema: OMP_SCHEMA }, key: "mcpServers", style: "omp" };
+  }
+  if (agent === "agy") {
+    return { path: join(root, ".agents/mcp_config.json"), defaultConfig: {}, key: "mcpServers", style: "agy" };
   }
   return null;
 }
@@ -167,29 +203,24 @@ function toClaudeCodeEntry(mcpTemplate) {
   return toClaudeStdioEntry(mcpTemplate);
 }
 
-// Claude Desktop only accepts stdio servers in claude_desktop_config.json
-// ({ command, args?, env? }). Bridge remote/http templates via mcp-remote.
-function toClaudeDesktopEntry(mcpTemplate) {
-  if (isRemoteTemplate(mcpTemplate)) {
-    if (mcpTemplate.url == null) {
-      throw new Error("remote mcp template missing url");
+function toRemoteBridgeEntry({ url, headers }) {
+  if (url == null) throw new Error("remote mcp template missing url");
+  const args = ["mcp-remote", url];
+  if (new URL(url).protocol === "http:") args.push("--allow-http");
+  if (headers && typeof headers === "object") {
+    // mcp-remote expands ${NAME} in header values from its own environment.
+    for (const [key, value] of Object.entries(toClaudeEnvSyntax(headers))) {
+      args.push("--header", `${key}:${value}`);
     }
-    const args = ["mcp-remote", mcpTemplate.url];
-    if (new URL(mcpTemplate.url).protocol === "http:") args.push("--allow-http");
-    if (mcpTemplate.headers && typeof mcpTemplate.headers === "object") {
-      // mcp-remote expands ${NAME} in header values from its own environment.
-      for (const [key, value] of Object.entries(toClaudeEnvSyntax(mcpTemplate.headers))) {
-        args.push("--header", `${key}:${value}`);
-      }
-    }
-    return { command: "bunx", args };
   }
-
-  return toClaudeStdioEntry(mcpTemplate);
+  return { command: "bunx", args };
 }
 
 export function toClaudeEntry(mcpTemplate, agent) {
-  if (agent === "claude-desktop") return toClaudeDesktopEntry(mcpTemplate);
+  // Claude Desktop only accepts stdio, so bridge remote servers.
+  if (agent === "claude-desktop") {
+    return isRemoteTemplate(mcpTemplate) ? toRemoteBridgeEntry(mcpTemplate) : toClaudeStdioEntry(mcpTemplate);
+  }
   return toClaudeCodeEntry(mcpTemplate);
 }
 
@@ -210,13 +241,61 @@ export function toPiEntry(mcpTemplate) {
   return toClaudeEnvSyntax(entry);
 }
 
-/** Pi server fields the template owns; other fields, such as `exposure`, belong to the user. */
-const PI_TEMPLATE_KEYS = ["enabled", "disabled", "type", "command", "args", "env", "url", "headers"];
+function toOmpEntry(mcpTemplate) {
+  if (!isRemoteTemplate(mcpTemplate)) {
+    const entry = { type: "stdio", ...toClaudeStdioEntry(mcpTemplate) };
+    if (mcpTemplate.cwd != null) entry.cwd = toClaudeEnvSyntax(mcpTemplate.cwd);
+    return entry;
+  }
+  const entry = toClaudeCodeEntry(mcpTemplate);
+  entry.type ??= "http";
+  return entry;
+}
 
-function mergePiEntry(existing, entry) {
+function hasEnvReference(value) {
+  if (typeof value === "string") return /\$\{[^}]+}/.test(value);
+  return value != null && typeof value === "object" && Object.values(value).some(hasEnvReference);
+}
+
+function toAgyEntry(mcpTemplate) {
+  if (!isRemoteTemplate(mcpTemplate)) {
+    const entry = toClaudeStdioEntry(mcpTemplate);
+    if (mcpTemplate.cwd != null) entry.cwd = toClaudeEnvSyntax(mcpTemplate.cwd);
+    if (hasEnvReference(entry)) {
+      throw new Error("agy does not expand environment placeholders in stdio MCP configs");
+    }
+    return entry;
+  }
+
+  const { url, type, headers, oauth } = toClaudeCodeEntry(mcpTemplate);
+  if (url == null) throw new Error("remote mcp template missing url");
+  if (type === "sse") throw new Error("agy does not support legacy sse mcp servers");
+  if (hasEnvReference(url) || hasEnvReference(oauth)) {
+    throw new Error("agy does not expand environment placeholders in MCP URLs or OAuth settings");
+  }
+  if (hasEnvReference(headers)) {
+    // Native agy sends placeholders verbatim. Resolve them in the bridge, not on disk.
+    if (oauth != null) throw new Error("agy cannot combine MCP header placeholders with custom OAuth settings");
+    const entry = toRemoteBridgeEntry({ url, headers });
+    entry.args.push("--transport", "http-only");
+    return entry;
+  }
+
+  const entry = { serverUrl: url };
+  if (headers != null) entry.headers = headers;
+  if (oauth != null) entry.oauth = oauth;
+  return entry;
+}
+
+/** Connection fields the template owns; unrelated per-agent settings belong to the user. */
+const TEMPLATE_KEYS = ["enabled", "disabled", "type", "command", "args", "env", "url", "headers"];
+
+function mergeEntry(style, existing, entry) {
   if (existing == null) return entry;
   // A template without an `oauth` object (OpenCode writes `oauth: false`) leaves a hand-added one alone.
-  const managed = new Set([...PI_TEMPLATE_KEYS, ...Object.keys(entry)]);
+  const managed = new Set([...TEMPLATE_KEYS, ...Object.keys(entry)]);
+  if (style === "agy") managed.add("serverUrl");
+  if (style !== "pi" && entry.command == null) managed.add("cwd");
   const kept = Object.entries(existing).filter(([key]) => !managed.has(key));
   return { ...Object.fromEntries(kept), ...entry };
 }
@@ -329,21 +408,29 @@ function serversOf(cfg, config) {
   return config[cfg.key];
 }
 
-function mcpStatus(cfg, servers, name) {
-  if (cfg.style === "opencode") {
-    if (servers[name] == null) return "not configured";
-    if (servers[name].disabled === true) return "disabled";
-    return "enabled";
-  }
-  if (cfg.style === "pi") {
-    if (servers[name] == null) return "not configured";
-    if (servers[name].enabled === false) return "disabled";
-    return "enabled";
-  }
-  return servers[name] != null ? "enabled" : "not configured";
+function disabledFlag(style) {
+  if (style === "opencode" || style === "agy") return "disabled";
+  if (style === "pi" || style === "omp") return "enabled";
+  return null;
 }
 
-async function enable(cfg, servers, name, mcpTemplate, agent) {
+function mcpStatus(cfg, config, servers, name) {
+  if (cfg.ompUser && config.disabledServers?.includes(name)) return "disabled";
+  const entry = servers[name];
+  if (entry == null) return "not configured";
+  if (cfg.ompUser && config.enabledServers?.includes(name)) return "enabled";
+  const flag = disabledFlag(cfg.style);
+  return flag != null && entry[flag] === (flag === "disabled") ? "disabled" : "enabled";
+}
+
+function removeOmpOverride(config, key, name) {
+  if (!config[key]?.includes(name)) return;
+  const remaining = config[key].filter((server) => server !== name);
+  if (remaining.length) config[key] = remaining;
+  else delete config[key];
+}
+
+async function enable(cfg, config, servers, name, mcpTemplate, agent) {
   if (cfg.style === "opencode") {
     const entry = openCodeEntry(mcpTemplate);
     if (
@@ -357,17 +444,22 @@ async function enable(cfg, servers, name, mcpTemplate, agent) {
     return `${agent}: ${name} mcp enabled`;
   }
 
-  if (cfg.style === "pi") {
-    const entry = mergePiEntry(servers[name], toPiEntry(mcpTemplate));
+  const flag = disabledFlag(cfg.style);
+  if (flag != null) {
+    const converted = cfg.style === "pi" ? toPiEntry(mcpTemplate)
+      : cfg.style === "omp" ? toOmpEntry(mcpTemplate)
+      : toAgyEntry(mcpTemplate);
     const existing = servers[name];
-    if (existing != null) {
+    const entry = mergeEntry(cfg.style, existing, converted);
+    if (mcpStatus(cfg, config, servers, name) === "enabled") {
       const normalized = { ...existing };
-      delete normalized.enabled;
-      if (existing.enabled !== false && isDeepStrictEqual(normalized, entry)) {
+      delete normalized[flag];
+      if (isDeepStrictEqual(normalized, entry)) {
         console.log(`${agent}: ${name} mcp already enabled`);
         return;
       }
     }
+    if (cfg.ompUser) removeOmpOverride(config, "disabledServers", name);
     servers[name] = entry;
     return `${agent}: ${name} mcp enabled`;
   }
@@ -384,38 +476,17 @@ async function enable(cfg, servers, name, mcpTemplate, agent) {
   return `${agent}: ${name} mcp enabled`;
 }
 
-async function disable(cfg, servers, name, agent) {
-  if (cfg.style === "opencode") {
-    if (servers[name] == null) {
-      console.log(`${agent}: ${name} mcp not configured`);
-      return;
-    }
-    if (servers[name].disabled === true) {
-      console.log(`${agent}: ${name} mcp already disabled`);
-      return;
-    }
-    servers[name].disabled = true;
-    return `${agent}: ${name} mcp disabled`;
-  }
-
-  if (cfg.style === "pi") {
-    if (servers[name] == null) {
-      console.log(`${agent}: ${name} mcp not configured`);
-      return;
-    }
-    if (servers[name].enabled === false) {
-      console.log(`${agent}: ${name} mcp already disabled`);
-      return;
-    }
-    servers[name].enabled = false;
-    return `${agent}: ${name} mcp disabled`;
-  }
-
-  if (servers[name] == null) {
-    console.log(`${agent}: ${name} mcp not configured`);
+async function disable(cfg, config, servers, name, agent) {
+  const status = mcpStatus(cfg, config, servers, name);
+  if (status !== "enabled") {
+    console.log(`${agent}: ${name} mcp ${status === "disabled" ? "already disabled" : status}`);
     return;
   }
-  delete servers[name];
+
+  if (cfg.ompUser) removeOmpOverride(config, "enabledServers", name);
+  const flag = disabledFlag(cfg.style);
+  if (flag == null) delete servers[name];
+  else servers[name][flag] = flag === "disabled";
   return `${agent}: ${name} mcp disabled`;
 }
 
@@ -445,7 +516,7 @@ async function main() {
   const servers = serversOf(cfg, config);
 
   if (action === "status") {
-    console.log(`${agent}: ${name} mcp ${mcpStatus(cfg, servers, name)}`);
+    console.log(`${agent}: ${name} mcp ${mcpStatus(cfg, config, servers, name)}`);
     return;
   }
 
@@ -453,8 +524,8 @@ async function main() {
   try {
     message =
       action === "enable"
-        ? await enable(cfg, servers, name, mcpTemplate, agent)
-        : await disable(cfg, servers, name, agent);
+        ? await enable(cfg, config, servers, name, mcpTemplate, agent)
+        : await disable(cfg, config, servers, name, agent);
   } catch (err) {
     console.error(err.message ?? err);
     process.exit(1);
