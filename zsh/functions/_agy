@@ -16,7 +16,8 @@ _agy_models() {
 
   local -a _agy_cached_models
   if _cache_invalid agy-models || ! _retrieve_cache agy-models; then
-    local line id desc
+    local line id desc stripped
+    local -A seen
     _agy_cached_models=()
     while IFS= read -r line; do
       [[ -n "$line" ]] || continue
@@ -28,6 +29,13 @@ _agy_models() {
         desc="${${line#"$id"}##[[:space:]]#}"
       fi
       [[ -n "$id" ]] || continue
+      stripped="${id%-(none|minimal|low|medium|high|xhigh|max)}"
+      if [[ "$stripped" != "$id" ]]; then
+        id="$stripped"
+        desc="${desc%%[[:space:]]##\((#i)(none|minimal|low|medium|high|xhigh|max)\)}"
+      fi
+      (( ${+seen[$id]} )) && continue
+      seen[$id]=1
       _agy_cached_models+=("${id//:/\\:}${desc:+:$desc}")
     done < <(command agy models 2>/dev/null)
     (( ${#_agy_cached_models} > 0 )) && _store_cache agy-models _agy_cached_models

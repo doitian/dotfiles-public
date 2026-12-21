@@ -25,6 +25,7 @@ function output(result) {
 const MODEL_CACHE_TTL_MS = 60 * 60 * 1000;
 const EFFORT_LEVELS = THINKING_EFFORTS.filter((level) => level !== "none");
 const AGY_EFFORT_LEVELS = EFFORT_LEVELS.filter((level) => level !== "minimal");
+const AGY_EFFORT_SUFFIX = new RegExp(`-(?:${THINKING_EFFORTS.join("|")})$`);
 
 // Claude Code has no model-list command, so these aliases are the fallback when
 // its cached picker catalog is missing.
@@ -126,7 +127,7 @@ const AGENTS = [
     async models() {
       const ids = output(await $`agy models`.quiet().nothrow())
         .split("\n")
-        .map((line) => line.trim().split(/\s+/)[0])
+        .map((line) => line.trim().split(/\s+/)[0]?.replace(AGY_EFFORT_SUFFIX, ""))
         .filter(Boolean);
       return [...new Set(ids)];
     },
