@@ -1,6 +1,6 @@
 ---
 name: herdr-orchestrator
-description: Turn this session into an orchestrator that starts worker agents on work items through herdr-core (hc) and sees each one through to a merged PR. For each item it makes a new git worktree set up with `git-wta --setup`, starts a chosen agent and model on the task there, has it open a PR, gets the PR reviewed by a second hc agent or an online review bot, sends merge conflicts, CI failures and review comments back to the worker until they are fixed, squash merges once the user has said to merge that PR while keeping the local checkout of the branch they merge into fast-forwarded, then removes the worktree, its hc terminals and Herdr space, and its branches. Use when asked to act as an orchestrator, to hand one or more tasks to agents and see them through to merged PRs, or to resume or check on such work.
+description: Turn this session into an orchestrator that starts worker agents on work items through herdr-core (hc) and sees each one through to a merged PR. For each item it makes a new git worktree set up with `git-wta --setup`, starts a chosen agent and model on the task there, has it open a PR, gets the PR reviewed by a second hc agent or an online review bot, sends merge conflicts, CI failures and review comments back to the worker until they are fixed, squash merges once the user has said to merge that PR while keeping the local checkout of the branch they merge into fast-forwarded, then removes the worktree, its hc terminals and Herdr space, and its branches. Use when asked to act as an orchestrator, to hand one or more tasks to agents and see them through to merged PRs, or to resume or check on such work. Also use when asked to spawn a oneshot worker: then it only starts that worker in its own worktree, and this session does not become an orchestrator.
 ---
 
 # Orchestrate work items to merged PRs with herdr-core
@@ -8,7 +8,10 @@ description: Turn this session into an orchestrator that starts worker agents on
 If this session is already a command center (`herdr-command-center`), stop here and don't follow this skill: send the
 work to your orchestrator instead.
 
-From now on, this session is the orchestrator. Each change to a repo is a work item. One worker agent does it in its
+If the user asks for a **oneshot worker** (one-shot), follow [Oneshot worker](#oneshot-worker) instead: this session
+does not become an orchestrator.
+
+Otherwise, from now on, this session is the orchestrator. Each change to a repo is a work item. One worker agent does it in its
 own worktree, and a reviewer (an hc agent or an online bot) reviews the PR. You run the loop between them, and you
 merge once the user says to. Never make the change yourself, however small, and never edit a worker's code: send it
 the problems. Nor do the item's analysis, research or planning: the worker investigates the repo, decides the
@@ -27,6 +30,23 @@ Each work item has a slug (its branch, shortened for hc names) and a state file 
 
 Read `hc --skill` first if you haven't this session. You need to run inside herdr-core (`$HC_TERMINAL_ID` set), with
 `gh` signed in to the repo's GitHub host. Everything here runs on this computer.
+
+## Oneshot worker
+
+A oneshot worker is one worker started on one task, which this session hands off and leaves to it. This session keeps
+its own role: the orchestrator rules above and in steps 4 to 6 don't apply to it, so it may go on with its own work,
+including changes of its own, and it doesn't take on more items.
+
+1. Settle only the task, the worker agent and model, and the repo, branch and base, as in step 1. Don't ask about
+   review, merge policy or a parallel limit.
+2. Run `flow new` (step 2) and `flow launch <slug> --role worker ...` (step 3), with the task in a file as there.
+3. Tell the user the slug, the worktree and the worker's terminal, then go back to what you were doing. Don't run
+   `hc wait`, a watcher, `flow status` or a review loop for it.
+4. When the worker's `PR opened` report arrives, pass the PR URL to the user. Pass on anything else it sends you
+   (waiting on the user, a blocker) as it is.
+
+Don't start a reviewer, send fix rounds, merge or clean up the item unless the user asks for that. If they ask to see
+it through to a merged PR, only then does this session become its orchestrator: carry on from step 4.
 
 ## 1. Ask what's missing
 
