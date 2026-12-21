@@ -147,7 +147,8 @@ test("paru replaces pacman in the linux updater", () => {
 test("macos updater plans brew, mas, and the shared tool steps", () => {
   expect(macosPlan((cmd) => ["brew", "mas", "uv", "pi"].includes(cmd)).map((step) => step.args)).toEqual([
     ["brew", "update"],
-    ["brew", "upgrade", "-y"],
+    ["brew", "upgrade", "--formula", "-y"],
+    ["brew", "outdated", "--cask", "--quiet"],
     ["mas", "upgrade"],
     ["mise", "run", "g:up:uv"],
     ["mise", "run", "g:up:plugins"],
