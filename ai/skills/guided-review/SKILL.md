@@ -115,9 +115,10 @@ Then how the outcome shapes it:
   When they ask whether something can be checked, check it now and come back with the result. Note each decision as
   they make it.
 
-Show the whole guide when it helps them: as a page, laid out as the guide's "As a page" section says, when this
-session can show one, and otherwise by giving them the path of `guide.md`. Use code as the last resort, there and
-in the conversation: prose, numbers and links to the exact lines first.
+Show the whole guide when it helps them, as a report made with your own agent's tool: the guide's "As a page"
+section says which tool that is and how to lay the report out. Every agent can make one, because a plain HTML file
+is the fallback. Use code as the last resort, there and in the conversation: prose, numbers and links to the exact
+lines first.
 
 Never report a review you couldn't finish as a review that found nothing. Say what you couldn't read or run, and
 why.

@@ -73,8 +73,20 @@ name, so it still points at the same lines after the next push. For a change tha
 
 ### As a page
 
-When you can show a page (an artifact tool, a browser preview, an HTML file they will open), lay the guide out like
-this. The content stays what `guide.md` says: add no finding and no opinion while laying it out.
+Make the report with the tool your own agent has for showing a document, and with no other agent's:
+
+- **Claude**: an artifact, private to the user.
+- **Another agent with a tool of its own for this**, such as its own artifacts, a canvas or a preview pane: that
+  tool. If it takes Markdown, give it `guide.md` as it is.
+- **An agent with no such tool**: write `guide.html` beside `guide.md`, as one file with its styles inline and
+  nothing loaded from the network. Open it for them (`open <path>` on macOS, `xdg-open <path>` on Linux) and give
+  the path.
+
+Use only tools your agent lists. A tool this skill names and you don't have is not a reason to skip the report: the
+HTML file always works.
+
+Whatever shows it, lay the guide out like this. The content stays what `guide.md` says: add no finding and no
+opinion while laying it out.
 
 - **Above everything else**: the change, the risk level, and the list from "What I need from you" as links to their
   blocks. Someone who reads only the first screen knows what is asked of them and how long it takes.
@@ -83,5 +95,6 @@ this. The content stays what `guide.md` says: add no finding and no opinion whil
 - **The decisions next, in order**, each as its own block with the question as its heading. Keep "What I tried"
   folded and the rest open.
 - **"Verified, so you can skip it"** after the decisions, visibly calmer than they are.
-- Render the Mermaid diagrams. Keep every link to the code.
+- Render the Mermaid diagrams where your tool can. In a plain HTML file, draw each as inline SVG or keep its source
+  in a `<pre>` block. Keep every link to the code.
 - The last line says which agent wrote it, which model, and for which commit.
