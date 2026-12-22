@@ -30,6 +30,10 @@
         "type": "remote",
         "url": "https://mcp.atlassian.com/v2/mcp",
       },
+      "slack": {
+        "type": "remote",
+        "url": "https://mcp.slack.com/mcp",
+      },
     },
   },
 }
