@@ -100,7 +100,7 @@ bash "$installer"
 '''
 run_windows = [
   "Invoke-WebRequest 'https://antigravity.google/cli/install.ps1' -OutFile (Join-Path ([IO.Path]::GetTempPath()) 'agy-install.ps1')",
-  "$installer = Join-Path ([IO.Path]::GetTempPath()) 'agy-install.ps1'; try { & $installer --skip-path --skip-aliases } finally { Remove-Item -LiteralPath $installer -Force -ErrorAction SilentlyContinue }",
+  "$installer = Join-Path ([IO.Path]::GetTempPath()) 'agy-install.ps1'; try { & $installer --skip-aliases } finally { Remove-Item -LiteralPath $installer -Force -ErrorAction SilentlyContinue }",
 ]
 
 [tasks."g:clean:all"]

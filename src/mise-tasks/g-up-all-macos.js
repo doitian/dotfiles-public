@@ -28,6 +28,12 @@ export function updatePlan(which = (cmd) => Bun.which(cmd)) {
   if (which("mas")) steps.push(step(["mas", "upgrade"], 120_000));
   if (which("uv")) steps.push(step(["mise", "run", "g:up:uv"], 30_000));
   if (which("bun")) steps.push(step(["mise", "run", "g:up:bun"], 20_000));
+  if (which("cargo") && which("cargo-binstall")) {
+    if (!which("cargo-install-update")) {
+      steps.push(step(["cargo", "binstall", "-y", "cargo-update"], 60_000));
+    }
+    steps.push(step(["cargo", "install-update", "-a"], 60_000));
+  }
   if (which("pi") || which("opencode") || which("claude")) {
     steps.push(step(["mise", "run", "g:up:plugins"], 45_000));
   }

@@ -172,6 +172,22 @@ test.each([
   expect(plan(() => false)).toEqual([]);
 });
 
+test.each([
+  ["linux", linuxPlan],
+  ["macos", macosPlan],
+  ["windows", windowsPlan],
+])("%s updater updates cargo packages with install-update when cargo-binstall is available", (_platform, plan) => {
+  expect(plan((cmd) => ["cargo", "cargo-binstall"].includes(cmd)).map((step) => step.args)).toEqual([
+    ["cargo", "binstall", "-y", "cargo-update"],
+    ["cargo", "install-update", "-a"],
+  ]);
+  expect(plan((cmd) => ["cargo", "cargo-binstall", "cargo-install-update"].includes(cmd)).map((step) => step.args)).toEqual([
+    ["cargo", "install-update", "-a"],
+  ]);
+  expect(plan((cmd) => ["cargo", "cargo-install-update"].includes(cmd))).toEqual([]);
+  expect(plan((cmd) => cmd === "cargo-binstall")).toEqual([]);
+});
+
 test("plugin updates follow pi, opencode, then claude", () => {
   expect(pluginCommands(() => true)).toEqual(["pi", "opencode", "claude"]);
   expect(pluginCommands((cmd) => cmd === "opencode")).toEqual(["opencode"]);
