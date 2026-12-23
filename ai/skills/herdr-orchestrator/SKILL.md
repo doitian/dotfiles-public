@@ -146,10 +146,14 @@ gets the next tab. Each agent gets what it needs to run unattended in a new work
 and its worktree written into `~/.claude.json` as trusted, since Claude's folder-trust dialog has no flag and would
 hold the first message; pi `--approve`, which trusts the folder, unless you pass `--arg --no-approve`; omp
 `--approval-mode yolo` unless you pass `--mode` (omp has no folder-trust prompt); codex `--no-daemon`; agy
-`--dangerously-skip-permissions`, `--mode auto` unless you pass `--mode`, `-i` before the message, and session-only
-`--settings` that trust the worktree and allow `hc`, `hc-inbox-cli`, `git` and `gh` commands, since agy still asks
-before those without an allow rule (your own `--arg --settings=<file>` replaces them). An agy worker can still block on
-another command auto mode judges irreversible: answer it on its screen or tell the user. Use `--arg` for other flags (repeatable). The worker must be able to commit, push, and run `gh` without a person.
+`--no-server` (a shared server ignores session-only settings and flag overrides), `--dangerously-skip-permissions`,
+`--mode auto` unless you pass `--mode`, `--add-dir` on the repo's common `.git` folder so local git commands work inside
+its sandbox, `-i` before the message, and session-only `--settings` that trust the worktree and repo, set
+`artifactReviewPolicy` and `toolPermission` to `always-proceed`, enable `allowNonWorkspaceAccess`, and allow `hc`,
+`hc-inbox-cli`, `git`, `gh` and common dev/test commands for accounts whose org ceiling clamps
+`--dangerously-skip-permissions` to `auto` mode (your own `--arg --settings=<file>` replaces them). An agy worker can
+still block on an unlisted or irreversible command in `auto` mode: answer it on its screen or tell the user. Use `--arg`
+for other flags (repeatable). The worker must be able to commit, push, and run `gh` without a person.
 
 The task is kept beside the state file, and the reviewer gets it too. To send a whole first message of your own
 instead, pass `--message-file <file>`: its `{{...}}` placeholders are filled the same way. Read `warnings` in the
@@ -223,8 +227,9 @@ The PR must be reviewed on its current head before it can be `ready`.
   flow launch <slug> --role reviewer --agent agy --model <m> --arg --effort --arg <e>
   ```
 
-  agy has no flag that removes tools: for a reviewer, `launch` adds a deny on writing the worktree to its generated
-  settings instead. Pass only `--effort` from the cross-model table's agy row: `launch` adds the rest.
+  agy has no flag that removes tools: for a reviewer, `launch` denies writing the worktree, `.git` and base repo in its
+  generated settings while still allowing temporary files for `gh api --input`. Pass only `--effort` from the
+  cross-model table's agy row: `launch` adds the rest.
 
   `launch` reads the PR's number and head itself and sends `references/reviewer.md` with the task the worker got.
   The reviewer reviews the head commit, posts one review with inline comments, and ends the body with a

@@ -6,7 +6,7 @@
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 
 const USAGE = `usage: bun flow.mjs <command> [options]
@@ -24,10 +24,11 @@ const USAGE = `usage: bun flow.mjs <command> [options]
       the reviewer. --message-file: a whole first message of your own, in place of the reference.
       --user-terminal: where the worker asks for user action without hc-inbox (default: HC_TERMINAL_ID).
       Reports still go to the launching terminal. A claude agent's worktree is first marked trusted
-      in ~/.claude.json, so its folder-trust dialog can't hold the first message. An agy agent gets
-      session --settings that trust the worktree and allow hc, git and gh, plus a deny on writing
-      it for a reviewer. --mode: claude's --permission-mode (default auto), omp's --approval-mode
-      (default yolo) or agy's --mode (default auto).
+      in ~/.claude.json, so its folder-trust dialog can't hold the first message. An agy agent runs
+      with --no-server, --add-dir on the common .git folder, and session --settings that trust the
+      worktree, skip plan review, and allow hc, git, gh and common dev tools (plus a deny on writing
+      the worktree and repo for a reviewer). --mode: claude's --permission-mode (default auto), omp's
+      --approval-mode (default yolo) or agy's --mode (default auto).
   status SLUG      The PR's state and what to do next, as JSON.
   watch SLUG [--interval S] [--timeout S]
       Re-check every S seconds (default 60) until there is something to act on or the state changes;
@@ -115,10 +116,10 @@ function worktreesRoot() {
 }
 
 function repoInfo(dir) {
-  const common = must(['git', '-C', dir, 'rev-parse', '--path-format=absolute', '--git-common-dir']);
+  const common = normPath(must(['git', '-C', dir, 'rev-parse', '--path-format=absolute', '--git-common-dir']));
   const list = must(['git', '-C', dir, 'worktree', 'list', '--porcelain']);
   const main = normPath(list.split(/\r?\n/)[0].replace(/^worktree /, ''));
-  return { main, name: main.split('/').pop(), stateDir: `${normPath(common)}/herdr-flow` };
+  return { main, common, name: main.split('/').pop(), stateDir: `${common}/herdr-flow` };
 }
 
 function loadState(repo, slug) {
@@ -235,16 +236,52 @@ export function nameSpace(id, name, { exec = run, tries = 20, delay = 250 } = {}
 
 // ---------------------------------------------------------------- launch
 
-// agy asks whether to trust a new folder, and --dangerously-skip-permissions alone still leaves it asking before hc, git
-// push and the like: only allow rules for those commands get past it, and only in auto mode. These settings last for
-// the session only, so the user's own file is never changed.
-export function agySettings(dir, role) {
-  const dirs = [...new Set([dir, realPathOr(dir)])];
+const AGY_REVIEWER_COMMANDS = [
+  'hc', 'hc-inbox-cli', 'git', 'gh',
+  'command', 'which', 'type', 'test', 'true', 'false', 'echo', 'printf',
+  'cat', 'head', 'tail', 'sed', 'awk', 'wc', 'diff', 'jq', 'rg', 'fd', 'find', 'grep', 'ls', 'pwd', 'mktemp',
+].map((c) => `command(${c})`);
+
+const AGY_WORKER_COMMANDS = [
+  'command(*)',
+  ...AGY_REVIEWER_COMMANDS,
+  ...([
+    'git-wta', 'tee', 'mkdir', 'cp', 'mv', 'chmod', 'touch', 'curl',
+    'mise', 'bun', 'bunx', 'node', 'npm', 'npx', 'pnpm', 'yarn', 'deno',
+    'cargo', 'rustc', 'rustup', 'go', 'python', 'python3', 'uv', 'pytest', 'pip', 'poetry',
+    'make', 'just', 'cmake', 'ninja', 'gradle', 'mvn', 'dotnet', 'swift', 'xcodebuild', 'zig',
+  ].map((c) => `command(${c})`)),
+];
+
+function expandPaths(paths) {
+  return [...new Set(paths.filter(Boolean).flatMap((p) => [normPath(p), normPath(realPathOr(p))]))];
+}
+
+// Interactive agy attaches to a shared local server by default, which drops session-only --settings and flag overrides
+// in favor of disk settings.json, so launch passes --no-server. A linked worktree's common .git dir lives outside the
+// worktree (and auto mode sandboxes terminal writes to workspace roots), while org ceilings can strip wildcard grants
+// and clamp --dangerously-skip-permissions to auto mode; explicit session settings and --add-dir cover both.
+export function agySettings(dir, role, { gitDir, repo } = {}) {
+  const dirs = expandPaths([dir, gitDir, repo]);
+  const writeDirs = expandPaths([dir, gitDir]);
+  const readOnlyDirs = expandPaths([repo]).filter((d) => !writeDirs.includes(d));
+  const tempDirs = expandPaths([...(process.platform === 'win32' ? [] : ['/tmp']), tmpdir()]);
+  const isReviewer = role === 'reviewer';
+  const fileAllows = isReviewer
+    ? [...dirs.map((d) => `read_file(${d})`), ...tempDirs.flatMap((d) => [`read_file(${d})`, `write_file(${d})`])]
+    : [
+        ...writeDirs.flatMap((d) => [`read_file(${d})`, `write_file(${d})`]),
+        ...readOnlyDirs.map((d) => `read_file(${d})`),
+        ...tempDirs.flatMap((d) => [`read_file(${d})`, `write_file(${d})`]),
+      ];
   return {
     trustedWorkspaces: dirs,
+    artifactReviewPolicy: 'always-proceed',
+    allowNonWorkspaceAccess: true,
+    toolPermission: 'always-proceed',
     permissions: {
-      allow: ['command(hc)', 'command(hc-inbox-cli)', 'command(git)', 'command(gh)'],
-      ...(role === 'reviewer' ? { deny: dirs.map((d) => `write_file(${d})`) } : {}),
+      allow: [...(isReviewer ? AGY_REVIEWER_COMMANDS : AGY_WORKER_COMMANDS), ...fileAllows],
+      ...(isReviewer ? { deny: dirs.map((d) => `write_file(${d})`) } : {}),
     },
   };
 }
@@ -253,13 +290,18 @@ function realPathOr(dir) {
   try { return realpathSync(dir); } catch { return dir; }
 }
 
-export function agentArgv({ agent, model, mode, args = [], template, cwd, role }, message) {
+export function agentArgv({ agent, model, mode, args = [], template, cwd, gitDir, repo, role }, message) {
   if (template) return [template, message];
   if (agent === 'opencode') return ['opencode', ...(model ? ['mini', '--model', model] : []), ...args, '--prompt', message];
   if (agent === 'agy') {
-    const own = args.some((a) => a === '--settings' || a.startsWith('--settings='));
-    return ['agy', '--dangerously-skip-permissions', ...(mode ? ['--mode', mode] : []),
-      ...(own || !cwd ? [] : ['--settings', JSON.stringify(agySettings(cwd, role))]),
+    const ownSettings = args.some((a) => a === '--settings' || a.startsWith('--settings='));
+    const ownServer = args.some((a) => a === '--server' || a === '--no-server' || a.startsWith('--no-server='));
+    const hasGitDir = args.some((a, i) => a === `--add-dir=${gitDir}` || (a === '--add-dir' && args[i + 1] === gitDir));
+    const addGitDir = Boolean(gitDir && !hasGitDir && (!cwd || (!isInside(gitDir, cwd) && !isInside(realPathOr(gitDir), realPathOr(cwd)))));
+    return ['agy', ...(ownServer ? [] : ['--no-server']), '--dangerously-skip-permissions',
+      ...(mode ? ['--mode', mode] : []),
+      ...(addGitDir ? ['--add-dir', gitDir] : []),
+      ...(ownSettings || !cwd ? [] : ['--settings', JSON.stringify(agySettings(cwd, role, { gitDir, repo }))]),
       ...(model ? ['--model', model] : []), ...args, '-i', message];
   }
   // pi asks whether to trust a folder it hasn't seen, and a new worktree is one: unanswered, the first message is lost.
@@ -368,7 +410,10 @@ function cmdLaunch(opts, repo) {
 
   // Nobody is at the agent's screen to approve its tool calls. omp has no folder-trust prompt, only tool approval.
   const mode = opts.mode ?? { claude: 'auto', omp: 'yolo', agy: 'auto' }[opts.agent];
-  const argv = agentArgv({ agent: opts.agent, model: opts.model, mode, args: opts.args, template: opts.template, cwd: state.worktree, role }, message);
+  const argv = agentArgv({
+    agent: opts.agent, model: opts.model, mode, args: opts.args, template: opts.template,
+    cwd: state.worktree, gitDir: repo.common, repo: state.repo, role,
+  }, message);
   const name = role === 'worker' ? state.slug : `${state.slug}-rv`;
   if (opts.agent === 'claude' && !opts.template) {
     const untrusted = trustClaudeFolder(state.worktree);

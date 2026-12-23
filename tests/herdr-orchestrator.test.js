@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import { agentArgv, agentHcArgs, buildMessage, classifyCheck, deleteRemoteBranch, evaluate, launchTerminals, nameSpace, readyNote, reviewData, statusOf, trustClaudeFolder } from "../ai/skills/herdr-orchestrator/scripts/flow.mjs";
+import { agentArgv, agentHcArgs, agySettings, buildMessage, classifyCheck, deleteRemoteBranch, evaluate, launchTerminals, nameSpace, readyNote, reviewData, statusOf, trustClaudeFolder } from "../ai/skills/herdr-orchestrator/scripts/flow.mjs";
 
 const SKILL = join(import.meta.dir, "../ai/skills/herdr-orchestrator");
 
@@ -479,12 +479,19 @@ test("agentArgv builds each agent's command", () => {
   ]);
   expect(agentArgv({ agent: "pi", args: ["--no-approve"] }, "do it")).toEqual(["pi", "--no-approve", "do it"]);
 
-  const worker = agentArgv({ agent: "agy", model: "gemini-4-neon", mode: "auto", cwd: "/no/such/wt", role: "worker", args: ["--effort", "high"] }, "do it");
+  const worker = agentArgv({
+    agent: "agy", model: "gemini-4-neon", mode: "auto",
+    cwd: "/no/such/wt", gitDir: "/no/such/repo/.git", repo: "/no/such/repo",
+    role: "worker", args: ["--effort", "high"],
+  }, "do it");
   expect(worker).toEqual([
     "agy",
+    "--no-server",
     "--dangerously-skip-permissions",
     "--mode",
     "auto",
+    "--add-dir",
+    "/no/such/repo/.git",
     "--settings",
     expect.any(String),
     "--model",
@@ -494,18 +501,52 @@ test("agentArgv builds each agent's command", () => {
     "-i",
     "do it",
   ]);
-  expect(JSON.parse(worker[5])).toEqual({
-    trustedWorkspaces: ["/no/such/wt"],
-    permissions: { allow: ["command(hc)", "command(hc-inbox-cli)", "command(git)", "command(gh)"] },
-  });
+  const workerSettings = JSON.parse(worker[8]);
+  expect(workerSettings.trustedWorkspaces).toEqual(["/no/such/wt", "/no/such/repo/.git", "/no/such/repo"]);
+  expect(workerSettings.artifactReviewPolicy).toBe("always-proceed");
+  expect(workerSettings.allowNonWorkspaceAccess).toBe(true);
+  expect(workerSettings.toolPermission).toBe("always-proceed");
+  expect(workerSettings.permissions.deny).toBeUndefined();
+  expect(workerSettings.permissions.allow).toEqual(expect.arrayContaining([
+    "command(*)", "command(hc)", "command(hc-inbox-cli)", "command(git)", "command(gh)", "command(bun)", "command(mise)",
+    "read_file(/no/such/wt)", "write_file(/no/such/wt)",
+    "read_file(/no/such/repo/.git)", "write_file(/no/such/repo/.git)",
+    "read_file(/no/such/repo)",
+  ]));
+  expect(workerSettings.permissions.allow).not.toContain("write_file(/no/such/repo)");
 
-  const reviewer = agentArgv({ agent: "agy", mode: "accept-edits", cwd: "/no/such/wt", role: "reviewer" }, "review it");
-  expect(reviewer.slice(0, 4)).toEqual(["agy", "--dangerously-skip-permissions", "--mode", "accept-edits"]);
-  expect(JSON.parse(reviewer[5]).permissions.deny).toEqual(["write_file(/no/such/wt)"]);
+  const inRepo = agentArgv({ agent: "agy", mode: "auto", cwd: "/no/such/repo", gitDir: "/no/such/repo/.git", role: "worker" }, "do it");
+  expect(inRepo).not.toContain("--add-dir");
+
+  const reviewer = agentArgv({
+    agent: "agy", mode: "accept-edits",
+    cwd: "/no/such/wt", gitDir: "/no/such/repo/.git", repo: "/no/such/repo",
+    role: "reviewer",
+  }, "review it");
+  expect(reviewer.slice(0, 7)).toEqual([
+    "agy", "--no-server", "--dangerously-skip-permissions", "--mode", "accept-edits", "--add-dir", "/no/such/repo/.git",
+  ]);
+  const reviewerSettings = JSON.parse(reviewer[8]);
+  expect(reviewerSettings.permissions.deny).toEqual([
+    "write_file(/no/such/wt)", "write_file(/no/such/repo/.git)", "write_file(/no/such/repo)",
+  ]);
+  expect(reviewerSettings.permissions.allow).not.toContain("command(*)");
+  expect(reviewerSettings.permissions.allow).not.toContain("write_file(/no/such/wt)");
+  expect(reviewerSettings.permissions.allow).not.toContain("write_file(/no/such/repo/.git)");
+  expect(agySettings("/no/such/wt", "reviewer").permissions.deny).toEqual(["write_file(/no/such/wt)"]);
 
   expect(agentArgv({ agent: "agy", cwd: "/no/such/wt", args: ["--settings=/tmp/s.json"] }, "do it")).toEqual([
     "agy",
+    "--no-server",
     "--dangerously-skip-permissions",
+    "--settings=/tmp/s.json",
+    "-i",
+    "do it",
+  ]);
+  expect(agentArgv({ agent: "agy", cwd: "/no/such/wt", args: ["--server", "--settings=/tmp/s.json"] }, "do it")).toEqual([
+    "agy",
+    "--dangerously-skip-permissions",
+    "--server",
     "--settings=/tmp/s.json",
     "-i",
     "do it",
@@ -656,6 +697,29 @@ test("flow launch passes --no-notify to hc for worker and reviewer agents", asyn
       expect(call).toContain("flow.item=item");
       expect(call).toContain(`flow.role=${role}`);
       expect(call).toContain("--outlive-parent");
+    }
+
+    spawnSync("git", ["-C", dir, "commit", "--allow-empty", "-m", "init"], {
+      encoding: "utf8",
+      env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" },
+    });
+    const linkedWt = join(dir, "..", `herdr-linked-wt-${process.pid}`);
+    spawnSync("git", ["-C", dir, "worktree", "add", "-b", "b-agy", linkedWt], { encoding: "utf8" });
+    try {
+      writeFileSync(join(stateDir, "agy-item.json"), JSON.stringify({
+        slug: "agy-item", branch: "b-agy", base: "main", remote: "origin", repo: dir, worktree: linkedWt,
+        review: { mode: "agent", reviewers: [] }, space: null, pr: null, terminals: {},
+      }));
+      const agyLaunch = spawnSync(runtime, [
+        join(SKILL, "scripts/flow.mjs"), "launch", "agy-item", "--role", "worker",
+        "--agent", "agy", "--model", "gemini-4-neon", "--task-file", taskFile,
+      ], { cwd: linkedWt, encoding: "utf8", env });
+      expect(agyLaunch.status).toBe(0);
+      const lastCall = readFileSync(capture, "utf8").split("CALL\n").at(-1) ?? "";
+      expect(lastCall).toContain("-- agy --no-server --dangerously-skip-permissions --mode auto --add-dir ");
+      expect(lastCall).toContain(`${realpathSync(dir).replace(/\\/g, "/")}/.git`);
+    } finally {
+      rmSync(linkedWt, { recursive: true, force: true });
     }
   } finally {
     rmSync(dir, { recursive: true, force: true });

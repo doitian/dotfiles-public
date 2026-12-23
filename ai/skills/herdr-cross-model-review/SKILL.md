@@ -92,7 +92,7 @@ hc run --bg --name xreview --cwd "$PWD" -- <command from the table> "$MSG"
 | `grok` | `grok --no-subagents --permission-mode auto -m <m> --effort <e>` |
 | `pi` | `pi --approve -xt edit --model <provider>/<id> --thinking <e>` |
 | `omp` | `omp --approval-mode yolo --tools=read,grep,glob,bash,lsp,web_search --model <provider>/<id> --thinking <e>` |
-| `agy` | `agy --dangerously-skip-permissions --mode auto --settings <dir>/agy.json --model <m> --effort <e> -i` |
+| `agy` | `agy --no-server --dangerously-skip-permissions --mode auto --add-dir <dir> --settings <dir>/agy.json --model <m> --effort <e> -i` |
 | `opencode` | `opencode mini --standalone --model <provider>/<id> --prompt` |
 | `codex` | `codex --no-daemon --approve-for-me -m <m> -c model_reasoning_effort=<e>` |
 
