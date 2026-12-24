@@ -717,7 +717,9 @@ test("flow launch passes --no-notify to hc for worker and reviewer agents", asyn
       expect(agyLaunch.status).toBe(0);
       const lastCall = readFileSync(capture, "utf8").split("CALL\n").at(-1) ?? "";
       expect(lastCall).toContain("-- agy --no-server --dangerously-skip-permissions --mode auto --add-dir ");
-      expect(lastCall).toContain(`${realpathSync(dir).replace(/\\/g, "/")}/.git`);
+      const common = spawnSync("git", ["-C", dir, "rev-parse", "--path-format=absolute", "--git-common-dir"],
+        { encoding: "utf8" }).stdout.trim().replace(/\\/g, "/");
+      expect(lastCall).toContain(`--add-dir ${common}`);
     } finally {
       rmSync(linkedWt, { recursive: true, force: true });
     }

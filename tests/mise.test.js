@@ -75,7 +75,7 @@ test("installer sprite selects the platform's command and shell", async () => {
   expect(task.run.join("\n")).not.toContain(windows ? "| bash" : "Invoke-WebRequest");
 });
 
-test("installer agy skips shell profile edits on every platform", async () => {
+test("installer agy skips aliases everywhere and shell profile edits outside Windows", async () => {
   const result = await sandbox.run(["tasks", "info", "--json", "g:add:agy"]);
   expect(result.exitCode, result.stderr).toBe(0);
   const task = JSON.parse(result.stdout);
@@ -88,7 +88,8 @@ test("installer agy skips shell profile edits on every platform", async () => {
   expect(script).toContain(windows
     ? "Invoke-WebRequest 'https://antigravity.google/cli/install.ps1'"
     : "curl -fsSL https://antigravity.google/cli/install.sh");
-  expect(script).toContain("--skip-path --skip-aliases");
+  expect(script).toContain(windows ? "--skip-aliases" : "--skip-path --skip-aliases");
+  if (windows) expect(script).not.toContain("--skip-path");
   expect(script).toContain(windows
     ? "finally { Remove-Item -LiteralPath"
     : 'bash "$installer"');
