@@ -2,22 +2,34 @@
   "dismissed": {},
   "skills": {
     "agent-berth": {
+      "commit": "b9fc940b0e3eff3e273d33e2f94e66047998b4ea",
       "installedAt": "2026-10-17T00:49:38.893Z",
-      "skillFolderHash": "bf6b136b1a4dbdbd78a63f6de8c34f022f97bd23",
+      "skillFolderHash": "80e26c49545caf58630cb78f2ad343e2b00d8d1a",
       "skillPath": ".agents/skills/agent-berth/SKILL.md",
       "source": "doitian/agent-berth",
       "sourceType": "github",
       "sourceUrl": "https://github.com/doitian/agent-berth.git",
-      "updatedAt": "2026-10-26T12:24:47.353Z"
+      "updatedAt": "2026-12-24T15:09:23.704Z"
+    },
+    "browser-harness": {
+      "commit": "7e378be413d4d16eefd72b7592453b8d5cafea17",
+      "installedAt": "2026-12-24T14:54:46.420Z",
+      "skillFolderHash": "083fbb1f27c4ed7dda3b0c130e72fff211b0781c",
+      "skillPath": "skills/browser-harness/SKILL.md",
+      "source": "browser-use/browser-harness",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/browser-use/browser-harness.git",
+      "updatedAt": "2026-12-24T14:54:46.420Z"
     },
     "gh-stack": {
+      "commit": "80b6d6e910cc1b7eaa26b961d7721ade21084fed",
       "installedAt": "2026-09-12T10:35:06.634Z",
-      "skillFolderHash": "53018dd61238961f3aae77c6d369170ab4eb06f3",
+      "skillFolderHash": "1f58c48379bc9fcab68e8a37cb41aad3ad937419",
       "skillPath": "skills/gh-stack/SKILL.md",
       "source": "github/gh-stack",
       "sourceType": "github",
       "sourceUrl": "https://github.com/github/gh-stack.git",
-      "updatedAt": "2026-10-26T12:24:44.900Z"
+      "updatedAt": "2026-12-24T15:10:54.093Z"
     },
     "herdr-core": {
       "commit": "eba403a9d6a66be78e603a478578e8202f42c324",
