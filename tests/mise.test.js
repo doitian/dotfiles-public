@@ -49,7 +49,7 @@ test("mise validation fails for missing task dependencies", async () => {
   expect((await sandbox.run(["tasks", "validate"])).exitCode).not.toBe(0);
 });
 
-test.each(["g:up:uv", "g:up:bun", "g:up:plugins", "g:up:repos", "g:add:bun:all", "g:add:gh:all"])(
+test.each(["g:up:uv", "g:up:bun", "g:up:plugins", "g:up:repos", "g:add:uv:all", "g:add:bun:all", "g:add:gh:all"])(
   "%s resolves its command without executing it",
   async (name) => {
     const info = await sandbox.run(["tasks", "info", name, "--json"]);
@@ -146,6 +146,7 @@ test("long-running package tasks emit OSC progress", () => {
   for (const name of [
     "g:up:uv",
     "g:up:bun",
+    "g:add:uv:all",
     "g:add:bun:all",
     "g:add:gh:all",
     "g:add:pi:all",

@@ -44,7 +44,7 @@ run = "g-up-repos"
 hide = true
 description = "Install uv tools"
 dir = "~"
-run = "true"
+run = "osc-progress uv tool install --upgrade --force browser-harness"
 
 [tasks."g:add:bun:all"]
 hide = true
