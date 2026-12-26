@@ -55,15 +55,21 @@ number.
 Do this before reviewing, in both stores.
 
 1. Take keywords from the change: the folders and modules it touches, the technology (a queue, a migration, a
-   GraphQL schema), the kind of change (a rename, a new endpoint, a backfill).
+   GraphQL schema), the kind of change (a rename, a new endpoint, a backfill). Add what you are about to do: run the
+   tests, read CI, check a rebase.
 2. Filter on frontmatter before reading anything. Run several of these at once, case-insensitive:
    ```sh
    grep -rliE '^(title|tags|applies_when|paths):.*(<keyword>|<keyword>)' <store>
    ```
 3. More than about twenty-five hits: narrow the keywords. Fewer than three: search the whole text.
 4. Read the frontmatter of the hits, and read in full only the ones that apply.
-5. Read every `calibration` and `process` learning whatever the keywords: they are few, and they shape the whole
-   review.
+5. Scan the `title` and `applies_when` of every `calibration` and `process` learning, whatever the keywords: they apply
+   by situation, which a search on the diff misses.
+   ```sh
+   grep -rE '^(title|applies_when):' <store>/calibration <store>/process
+   ```
+   Read in full those that fit this review now. Note in `notes.md` those that fit a later step, such as writing the
+   guide or drafting the decision, and read them at that step.
 
 Then use what you found as a lead:
 
