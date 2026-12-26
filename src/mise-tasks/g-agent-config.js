@@ -34,7 +34,7 @@ async function patchCodex() {
 }
 
 const PI_DEFAULT_PROVIDER = "radius";
-const PI_DEFAULT_MODEL = "deepseek-v4.1-flash";
+const PI_DEFAULT_MODEL = "deepseek-v4.1-flash-1214";
 
 function isBlank(value) {
   return typeof value !== "string" || value.trim() === "";
@@ -141,7 +141,7 @@ async function patchPiAdvisorJev({ force = false } = {}) {
 }
 
 const PI_RECAP_PACKAGE = "@tifan/pi-recap";
-const PI_RECAP_MODEL = "radius/deepseek-v4.1-flash";
+const PI_RECAP_MODEL = "radius/deepseek-v4.1-flash-1214";
 
 /**
  * Give pi-recap a default model once the package is installed; keep a model the user picked, or

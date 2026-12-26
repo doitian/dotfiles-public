@@ -75,7 +75,7 @@ test("patchAgents creates missing configs of installed agents", async () => {
   expect(await Bun.file(join(home, ".pi/agent/settings.json")).json()).toEqual({
     defaultThinkingLevel: "high",
     defaultProvider: "radius",
-    defaultModel: "deepseek-v4.1-flash",
+    defaultModel: "deepseek-v4.1-flash-1214",
     defaultTools: ["+codemode"],
   });
   expect(await Bun.file(join(home, ".pi/agent/advisor.json")).json()).toEqual({
@@ -132,7 +132,7 @@ test("patchAgents sets pi's default provider to radius and fills in a missing de
   expect(await Bun.file(path).json()).toEqual({
     defaultThinkingLevel: "high",
     defaultProvider: "radius",
-    defaultModel: "deepseek-v4.1-flash",
+    defaultModel: "deepseek-v4.1-flash-1214",
     defaultTools: ["+codemode"],
   });
 
@@ -141,7 +141,7 @@ test("patchAgents sets pi's default provider to radius and fills in a missing de
       { defaultProvider: "alibaba-cn", defaultModel: "deepseek-v4.1-flash-1214" },
       { defaultProvider: "radius", defaultModel: "deepseek-v4.1-flash-1214" },
     ],
-    [{ defaultProvider: "alibaba-cn" }, { defaultProvider: "radius", defaultModel: "deepseek-v4.1-flash" }],
+    [{ defaultProvider: "alibaba-cn" }, { defaultProvider: "radius", defaultModel: "deepseek-v4.1-flash-1214" }],
     [{ defaultModel: "qwen3.8-max" }, { defaultProvider: "radius", defaultModel: "qwen3.8-max" }],
   ]) {
     await Bun.write(path, JSON.stringify(configured));
@@ -163,7 +163,7 @@ test("patchAgents adds codemode to pi's default tools without dropping the other
   expect(await Bun.file(path).json()).toEqual({
     defaultThinkingLevel: "high",
     defaultProvider: "radius",
-    defaultModel: "deepseek-v4.1-flash",
+    defaultModel: "deepseek-v4.1-flash-1214",
     defaultTools: ["+grep", "-write", "+codemode"],
   });
 });
@@ -279,7 +279,7 @@ test("patchAgents sets a recap model once pi-recap is installed", async () => {
   await mkdir(join(home, ".pi/agent/npm/node_modules/@tifan/pi-recap"), { recursive: true });
 
   await patchAgents(whichOf(["pi"]));
-  expect(await Bun.file(recapPath).json()).toEqual({ model: "radius/deepseek-v4.1-flash" });
+  expect(await Bun.file(recapPath).json()).toEqual({ model: "radius/deepseek-v4.1-flash-1214" });
 });
 
 test("patchAgents leaves the recap config alone without pi-recap", async () => {
@@ -300,7 +300,7 @@ test("patchAgents keeps a recap model that is already set", async () => {
   await patchAgents(whichOf(["pi"]));
   expect(await Bun.file(recapPath).json()).toEqual({
     color: "accent",
-    model: "radius/deepseek-v4.1-flash",
+    model: "radius/deepseek-v4.1-flash-1214",
   });
 });
 
@@ -317,7 +317,7 @@ test("patchAgents keeps existing settings and is idempotent", async () => {
   const kept = {
     defaultThinkingLevel: "high",
     defaultProvider: "radius",
-    defaultModel: "deepseek-v4.1-flash",
+    defaultModel: "deepseek-v4.1-flash-1214",
     defaultTools: ["+codemode"],
     theme: "dark",
   };
@@ -363,14 +363,14 @@ test("patchAgents --force overwrites configured values with the defaults", async
     expect(await Bun.file(piSettings).json()).toEqual({
       defaultThinkingLevel: "high",
       defaultProvider: "radius",
-      defaultModel: "deepseek-v4.1-flash",
+      defaultModel: "deepseek-v4.1-flash-1214",
       defaultTools: ["+codemode"],
     });
     expect(await Bun.file(advisorPath).json()).toEqual({
       advisor: "radius/gpt-6.2-sol",
       ...JEV_SETTINGS,
     });
-    expect(await Bun.file(recapPath).json()).toEqual({ model: "radius/deepseek-v4.1-flash" });
+    expect(await Bun.file(recapPath).json()).toEqual({ model: "radius/deepseek-v4.1-flash-1214" });
     expect(await Bun.file(opencodePath).json()).toEqual({ model: "openai/gpt-5" });
 
     const settled = await Promise.all(
