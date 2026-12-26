@@ -14,9 +14,6 @@ const ENV_KEYS = [
   "ANTHROPIC_API_KEY",
   "ANTHROPIC_OAUTH_TOKEN",
   "ANTHROPIC_AUTH_TOKEN",
-  "OPENAI_BASE_URL",
-  "OPENAI_API_KEY",
-  "OPENAI_DEFAULT_MODEL",
 ];
 
 let home;
@@ -34,9 +31,6 @@ beforeEach(async () => {
     ANTHROPIC_API_KEY: "",
     ANTHROPIC_OAUTH_TOKEN: "",
     ANTHROPIC_AUTH_TOKEN: "",
-    OPENAI_BASE_URL: "https://api.openai.com/v1",
-    OPENAI_API_KEY: "test-key",
-    OPENAI_DEFAULT_MODEL: "gpt-5",
   });
 });
 
@@ -105,7 +99,7 @@ test("patchAgents skips agents whose CLI is absent", async () => {
   }
 });
 
-test("a non-Aliyun endpoint patches opencode's cli.json without setting a model", async () => {
+test("patchAgents patches opencode's cli.json without setting a model", async () => {
   await patchAgents(whichOf(["opencode"]));
 
   expect(await Bun.file(join(home, ".config/opencode/cli.json")).json()).toMatchObject({
@@ -172,49 +166,6 @@ test("patchAgents adds codemode to pi's default tools without dropping the other
     defaultModel: "deepseek-v4.1-flash",
     defaultTools: ["+grep", "-write", "+codemode"],
   });
-});
-
-test("an Aliyun endpoint gives pi the qwen4-max catalog entry", async () => {
-  process.env.OPENAI_BASE_URL = "https://llm-test.cn-beijing.maas.aliyuncs.com/compatible-mode/v1";
-  const settingsPath = join(home, ".pi/agent/settings.json");
-  await mkdir(dirname(settingsPath), { recursive: true });
-  await Bun.write(settingsPath, JSON.stringify({ theme: "light", defaultModel: "qwen3.8-max" }));
-
-  await patchAgents(whichOf(["pi"]));
-
-  const models = await Bun.file(join(home, ".pi/agent/models.json")).json();
-  const provider = models.providers["alibaba-cn"];
-  expect(provider.models.map(({ id }) => id)).toEqual([
-    "qwen4-max",
-    "glm-5.4",
-    "deepseek-v4.1-flash-1214",
-  ]);
-  expect(provider.models.find(({ id }) => id === "qwen4-max")).toMatchObject({
-    reasoning: true,
-    thinkingLevelMap: { off: "none", low: "low", high: "high", xhigh: "xhigh" },
-    compat: { thinkingFormat: "qwen", supportsReasoningEffort: true, supportsDeveloperRole: false },
-    contextWindow: 1000000,
-    maxTokens: 262144,
-  });
-  expect(provider.models.find(({ id }) => id === "glm-5.4")).toMatchObject({
-    reasoning: true,
-    input: ["text", "image"],
-    thinkingLevelMap: { off: null, low: "low", medium: null, high: "high", xhigh: null, max: "max" },
-    compat: { thinkingFormat: "zai", supportsReasoningEffort: true, supportsDeveloperRole: false },
-    contextWindow: 1000000,
-    maxTokens: 131072,
-  });
-  expect(await Bun.file(settingsPath).json()).toEqual({
-    theme: "light",
-    defaultThinkingLevel: "high",
-    defaultProvider: "radius",
-    defaultModel: "qwen3.8-max",
-    defaultTools: ["+codemode"],
-  });
-
-  const written = await Bun.file(settingsPath).text();
-  await patchAgents(whichOf(["pi"]));
-  expect(await Bun.file(settingsPath).text()).toEqual(written);
 });
 
 test("patchAgents gives pi the Anthropic advisor when an Anthropic credential is available", async () => {

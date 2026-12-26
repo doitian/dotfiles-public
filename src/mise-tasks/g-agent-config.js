@@ -1,10 +1,9 @@
 #!/usr/bin/env bun
 import { $ } from "bun";
-import { chmod, mkdir } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { home, localAppData } from "../lib/env";
 import { exists, readJsoncObject } from "../lib/fs";
-import { getOpenAICredentials } from "../lib/secrets";
 
 /** mbx cache root: %LOCALAPPDATA%\mbx on Windows, ~/.cache/mbx elsewhere. */
 function mbxCacheRoot() {
@@ -161,146 +160,6 @@ async function patchPiRecap({ force = false } = {}) {
   console.log(`Updated ${path}`);
 }
 
-/** Limits and pricing from models.dev's alibaba-cn catalog; compat follows Pi's per-family provider data. */
-const ALIBABA_CN_MODELS = [
-  {
-    id: "qwen4-max",
-    name: "Qwen4 Max",
-    reasoning: true,
-    thinkingLevelMap: {
-      off: "none",
-      minimal: null,
-      low: "low",
-      medium: null,
-      high: "high",
-      xhigh: "xhigh",
-      max: null,
-    },
-    input: ["text", "image"],
-    cost: { input: 1.497163, output: 4.491489, cacheRead: 0.074858, cacheWrite: 1.871454 },
-    compat: {
-      supportsStore: false,
-      supportsDeveloperRole: false,
-      supportsReasoningEffort: true,
-      maxTokensField: "max_tokens",
-      thinkingFormat: "qwen",
-      supportsStrictMode: true,
-    },
-    contextWindow: 1000000,
-    maxTokens: 262144,
-  },
-  {
-    id: "glm-5.4",
-    name: "GLM-5.4",
-    reasoning: true,
-    thinkingLevelMap: {
-      off: null,
-      minimal: null,
-      low: "low",
-      medium: null,
-      high: "high",
-      xhigh: null,
-      max: "max",
-    },
-    input: ["text", "image"],
-    // Aliyun's catalog only lists ZHIPU/GLM-5.4, which is glm-5.3's plain-listing price plus a ~9% markup.
-    cost: { input: 1.1, output: 3.851, cacheRead: 0.275, cacheWrite: 0 },
-    compat: {
-      supportsStore: false,
-      supportsDeveloperRole: false,
-      supportsReasoningEffort: true,
-      maxTokensField: "max_tokens",
-      thinkingFormat: "zai",
-      supportsStrictMode: true,
-    },
-    contextWindow: 1000000,
-    maxTokens: 131072,
-  },
-  {
-    id: "deepseek-v4.1-flash-1214",
-    name: "DeepSeek V4.1 Flash (1214)",
-    reasoning: true,
-    thinkingLevelMap: {
-      minimal: null,
-      low: "low",
-      medium: null,
-      high: "high",
-      max: "max",
-    },
-    input: ["text", "image"],
-    cost: { input: 0.29754, output: 1.19015, cacheRead: 0.01488, cacheWrite: 0 },
-    compat: {
-      supportsStore: false,
-      supportsDeveloperRole: false,
-      supportsReasoningEffort: true,
-      maxTokensField: "max_tokens",
-      thinkingFormat: "deepseek",
-      requiresReasoningContentOnAssistantMessages: true,
-      supportsStrictMode: true,
-    },
-    contextWindow: 1000000,
-    maxTokens: 384000,
-  },
-];
-
-function isAliyunEndpoint(baseURL) {
-  return Boolean(baseURL?.includes("aliyuncs"));
-}
-
-/** Write the full alibaba-cn provider into Pi's models.json when the secret points at Aliyun. */
-async function patchPiModels() {
-  const { apiKey, baseURL } = await getOpenAICredentials();
-  if (!isAliyunEndpoint(baseURL)) return;
-
-  const path = join(home(), ".pi/agent/models.json");
-  const config = await readConfig(path, () => ({
-    $schema: "https://pi.dev/schemas/models.schema.json",
-  }));
-  const providers = (config.providers ??= {});
-  const provider = {
-    name: "Alibaba (China)",
-    baseUrl: baseURL,
-    api: "openai-completions",
-    apiKey,
-    models: ALIBABA_CN_MODELS,
-  };
-  if (JSON.stringify(providers["alibaba-cn"]) === JSON.stringify(provider)) return;
-
-  providers["alibaba-cn"] = provider;
-  await mkdir(dirname(path), { recursive: true });
-  await Bun.write(path, `${JSON.stringify(config, null, 2)}\n`);
-  await chmod(path, 0o600);
-  console.log(`Updated ${path}`);
-}
-
-/** Point opencode's alibaba-cn provider at Aliyun's OpenAI-compatible endpoint when the secret is one. */
-async function patchOpencode() {
-  const { baseURL } = await getOpenAICredentials();
-  const path = join(home(), ".config/opencode/opencode.jsonc");
-  const config = await readConfig(path, () => ({
-    $schema: "https://opencode.ai/config.json",
-    mcp: {},
-    plugin: [],
-  }));
-
-  let changed = false;
-  if (isAliyunEndpoint(baseURL)) {
-    const providers = (config.providers ??= {});
-    const provider = (providers["alibaba-cn"] ??= {});
-    const settings = (provider.settings ??= {});
-    if (settings.baseURL !== baseURL) {
-      settings.baseURL = baseURL;
-      changed = true;
-    }
-  }
-
-  if (!changed) return;
-
-  await mkdir(dirname(path), { recursive: true });
-  await Bun.write(path, `${JSON.stringify(config, null, 2)}\n`);
-  console.log(`Updated ${path}`);
-}
-
 /** CLI settings this task enforces; the TUI rewrites cli.json, so re-apply them on every run. */
 const OPENCODE_CLI = {
   theme: { name: "catppuccin", mode: "light" },
@@ -393,8 +252,8 @@ async function scrubUlanziHooks() {
 /** Config patchers grouped by the CLI that owns them. */
 const AGENT_PATCHES = [
   { command: "codex", patch: [patchCodex] },
-  { command: "pi", patch: [patchPi, patchPiAdvisor, patchPiAdvisorJev, patchPiModels, patchPiRecap] },
-  { command: "opencode", patch: [patchOpencode, patchOpencodeCli] },
+  { command: "pi", patch: [patchPi, patchPiAdvisor, patchPiAdvisorJev, patchPiRecap] },
+  { command: "opencode", patch: [patchOpencodeCli] },
 ];
 
 /** Patchers of the agents installed here; a CLI missing from PATH means the agent is unused. */
