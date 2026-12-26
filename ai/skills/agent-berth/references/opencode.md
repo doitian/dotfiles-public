@@ -1,7 +1,7 @@
 # OpenCode (`opencode`)
 
 ```sh
-id=$(agent-berth new --wait env 'OPENCODE_CONFIG_CONTENT={"model":"alibaba-cn/glm-5.3"}' \
+id=$(agent-berth new --wait env 'OPENCODE_CONFIG_CONTENT={"model":"opencode/big-pickle"}' \
   opencode --standalone --auto \
   --prompt "Fix the failing test in src/parser.rs and run cargo test, then report the result with agent-berth reply.")
 ```
