@@ -1,0 +1,4 @@
+interface:
+  display_name: "Composio CLI"
+  short_description: "Work with your apps and live web data"
+  default_prompt: "Use $composio to summarize my unread email and link to the messages."
