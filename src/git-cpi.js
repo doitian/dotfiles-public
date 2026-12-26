@@ -87,7 +87,7 @@ export function buildPrompt({ branch, log, stat, diff, maxDiffChars = MAX_DIFF_C
   return sections.join("\n\n");
 }
 
-export function buildPiArgs(piArgs, prompt) {
+export function buildPiArgs(piArgs) {
   return [
     "--thinking",
     "off",
@@ -105,7 +105,6 @@ export function buildPiArgs(piArgs, prompt) {
     SYSTEM_PROMPT,
     ...piArgs,
     "-p",
-    prompt,
   ];
 }
 
@@ -146,9 +145,10 @@ async function main(argv = process.argv.slice(2)) {
   const piBin = process.env.GIT_CPI_PI_BIN || "pi";
   const context = await gatherContext();
   const prompt = buildPrompt(context);
-  const fullPiArgs = buildPiArgs(piArgs, prompt);
+  const fullPiArgs = buildPiArgs(piArgs);
 
-  const piRes = await $`${piBin} ${fullPiArgs}`.quiet().nothrow();
+  // The prompt can exceed the OS limit on command-line length.
+  const piRes = await $`${piBin} ${fullPiArgs} < ${Buffer.from(prompt)}`.quiet().nothrow();
   if (piRes.exitCode !== 0) {
     const err = piRes.stderr.toString().trim() || piRes.stdout.toString().trim();
     if (err) console.error(err);

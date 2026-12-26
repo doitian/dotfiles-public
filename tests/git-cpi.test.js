@@ -85,9 +85,9 @@ test("buildPrompt truncates oversized diffs while preserving stat", () => {
 });
 
 test("buildPiArgs puts user piArgs after defaults so overrides win", () => {
-  const args = buildPiArgs(["--thinking", "low", "--model", "sonnet"], "the prompt");
+  const args = buildPiArgs(["--thinking", "low", "--model", "sonnet"]);
   expect(args.slice(0, 4)).toEqual(["--thinking", "off", "--no-tools", "--no-extensions"]);
-  expect(args.slice(-6)).toEqual(["--thinking", "low", "--model", "sonnet", "-p", "the prompt"]);
+  expect(args.slice(-5)).toEqual(["--thinking", "low", "--model", "sonnet", "-p"]);
 });
 
 test("exits fast when nothing is staged", async () => {
@@ -104,7 +104,7 @@ test("commits staged changes using single-shot pi output", async () => {
   const repo = join(dir, "repo");
   await git(dir, "init", "-q", "-b", "feat/cpi", repo);
   await git(repo, "commit", "-q", "--allow-empty", "-m", "initial commit");
-  await writeFile(join(repo, "hello.txt"), "hello world\n");
+  await writeFile(join(repo, "hello.txt"), "hello world\n".repeat(5000));
   await git(repo, "add", "hello.txt");
 
   const argsLog = join(dir, "pi-args.json");
@@ -112,11 +112,11 @@ test("commits staged changes using single-shot pi output", async () => {
   await writeFile(
     fakePiSource,
     `import { writeFileSync } from "node:fs";
-writeFileSync(${JSON.stringify(argsLog)}, JSON.stringify(process.argv.slice(2)));
+writeFileSync(${JSON.stringify(argsLog)}, JSON.stringify({ args: process.argv.slice(2), stdin: await Bun.stdin.text() }));
 console.log("\`\`\`\\nadd hello greeting\\n\\nProvide a greeting fixture for testing.\\n\`\`\`");
 `,
   );
-  // A .cmd shim would mangle the multi-line prompt argument on Windows.
+  // A .cmd shim would mangle the multi-line system prompt argument on Windows.
   const fakePi = join(dir, process.platform === "win32" ? "fake-pi.exe" : "fake-pi");
   const build = await Bun.build({ entrypoints: [fakePiSource], compile: { outfile: fakePi } });
   if (!build.success) throw new AggregateError(build.logs);
@@ -129,15 +129,16 @@ console.log("\`\`\`\\nadd hello greeting\\n\\nProvide a greeting fixture for tes
   const res = await runCpi(repo, "--model", "fast");
   expect(res.code).toBe(0);
 
-  const recordedArgs = JSON.parse(await Bun.file(argsLog).text());
+  const { args: recordedArgs, stdin } = JSON.parse(await Bun.file(argsLog).text());
   expect(recordedArgs).toContain("--no-tools");
   expect(recordedArgs).toContain("--no-extensions");
   expect(recordedArgs).toContain("--no-mcp");
   expect(recordedArgs).toContain("--model");
   expect(recordedArgs).toContain("fast");
-  const promptArg = recordedArgs[recordedArgs.length - 1];
-  expect(promptArg).toContain("Branch: feat/cpi");
-  expect(promptArg).toContain("hello world");
+  expect(recordedArgs.at(-1)).toBe("-p");
+  expect(stdin.length).toBeGreaterThan(40_000);
+  expect(stdin).toContain("Branch: feat/cpi");
+  expect(stdin).toContain("hello world");
 
   const logMsg = (await git(repo, "log", "-1", "--pretty=%B")).trim();
   expect(logMsg).toBe("add hello greeting\n\nProvide a greeting fixture for testing.");
