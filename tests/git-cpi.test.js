@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -108,16 +108,18 @@ test("commits staged changes using single-shot pi output", async () => {
   await git(repo, "add", "hello.txt");
 
   const argsLog = join(dir, "pi-args.json");
-  const fakePi = join(dir, "fake-pi");
+  const fakePiSource = join(dir, "fake-pi.js");
   await writeFile(
-    fakePi,
-    `#!/usr/bin/env bun
-import { writeFileSync } from "node:fs";
+    fakePiSource,
+    `import { writeFileSync } from "node:fs";
 writeFileSync(${JSON.stringify(argsLog)}, JSON.stringify(process.argv.slice(2)));
 console.log("\`\`\`\\nadd hello greeting\\n\\nProvide a greeting fixture for testing.\\n\`\`\`");
 `,
   );
-  await chmod(fakePi, 0o755);
+  // A .cmd shim would mangle the multi-line prompt argument on Windows.
+  const fakePi = join(dir, process.platform === "win32" ? "fake-pi.exe" : "fake-pi");
+  const build = await Bun.build({ entrypoints: [fakePiSource], compile: { outfile: fakePi } });
+  if (!build.success) throw new AggregateError(build.logs);
   env.GIT_CPI_PI_BIN = fakePi;
 
   const dry = await runCpi(repo, "--dry-run", "--model", "fast");
@@ -139,4 +141,4 @@ console.log("\`\`\`\\nadd hello greeting\\n\\nProvide a greeting fixture for tes
 
   const logMsg = (await git(repo, "log", "-1", "--pretty=%B")).trim();
   expect(logMsg).toBe("add hello greeting\n\nProvide a greeting fixture for testing.");
-});
+}, 30000);
