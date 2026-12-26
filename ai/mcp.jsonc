@@ -2,6 +2,10 @@
   "$schema": "https://opencode.ai/config.json",
   "mcp": {
     "servers": {
+      "composio": {
+        "type": "remote",
+        "url": "https://connect.composio.dev/mcp",
+      },
       "tc002": {
         "type": "remote",
         "url": "http://10.31.0.5:8008/mcp/",
@@ -9,6 +13,10 @@
         "headers": {
           "Authorization": "Bearer {env:TC002_TOKEN}",
         },
+      },
+      "linear": {
+        "type": "remote",
+        "url": "https://mcp.linear.app/mcp",
       },
     },
   },
