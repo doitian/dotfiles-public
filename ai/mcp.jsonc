@@ -2,10 +2,6 @@
   "$schema": "https://opencode.ai/config.json",
   "mcp": {
     "servers": {
-      "portal": {
-        "type": "remote",
-        "url": "https://mcp.iany.me/mcp",
-      },
       "tc002": {
         "type": "remote",
         "url": "http://10.31.0.5:8008/mcp/",
@@ -13,26 +9,6 @@
         "headers": {
           "Authorization": "Bearer {env:TC002_TOKEN}",
         },
-      },
-      "raindrop": {
-        "type": "remote",
-        "url": "https://api.raindrop.io/rest/v2/ai/mcp",
-      },
-      "linear": {
-        "type": "remote",
-        "url": "https://mcp.linear.app/mcp",
-      },
-      "notion": {
-        "type": "remote",
-        "url": "https://mcp.notion.com/mcp",
-      },
-      "atlassian": {
-        "type": "remote",
-        "url": "https://mcp.atlassian.com/v2/mcp",
-      },
-      "slack": {
-        "type": "remote",
-        "url": "https://mcp.slack.com/mcp",
       },
     },
   },
