@@ -15,8 +15,5 @@
   },
   "engines": {
     "bun": ">=1.4.1"
-  },
-  "dependencies": {
-    "openai": "^7.25.0"
   }
 }

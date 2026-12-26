@@ -4,7 +4,7 @@
  */
 import { SERVICE_NAME, gopass, secretStore } from "../src/lib/secrets.js";
 
-export async function main(args = Bun.argv.slice(2), {
+export async function main({
   readEntry = gopass,
   store = secretStore,
 } = {}) {
@@ -12,15 +12,7 @@ export async function main(args = Bun.argv.slice(2), {
     await store.set({ service: SERVICE_NAME, name, value });
   }
 
-  const openaiEntry = args[0] ?? "default";
-  const [openai, pushover] = await Promise.all([
-    readEntry(`key/openai/${openaiEntry}`),
-    readEntry("web/pushover.net/ian"),
-  ]);
-
-  await set("openai-api-key", openai.password);
-  await set("openai-base-url", openai.fields.get("OPENAI_BASE_URL"));
-  await set("openai-model", openai.fields.get("OPENAI_DEFAULT_MODEL"));
+  const pushover = await readEntry("web/pushover.net/ian");
 
   await set("pushover-user-key", pushover.fields.get("key"));
   await set("pushover-agent-token", pushover.fields.get("agent"));

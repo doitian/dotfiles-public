@@ -5,8 +5,6 @@
 import { SERVICE_NAME, secretStore } from "../src/lib/secrets.js";
 
 export const CATEGORIES = {
-  openai: ["openai-api-key", "openai-base-url", "openai-model"],
-  opencode: ["opencode-api-key"],
   pushover: [
     "pushover-user-key",
     "pushover-personal-token",
@@ -20,7 +18,7 @@ export const SECRET_NAMES = Object.values(CATEGORIES).flat();
 if (import.meta.main) {
   function usage() {
     process.stderr.write(
-      "Usage: bun run clear-secrets [openai|opencode|pushover]\n  No args = clear all categories.\n",
+      "Usage: bun run clear-secrets [pushover]\n  No args = clear all categories.\n",
     );
     process.exit(1);
   }

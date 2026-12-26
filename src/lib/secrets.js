@@ -12,8 +12,8 @@ const DISABLE_ENV_VAR_NAME = "NO_SECRET_ENV_VAR";
 
 /**
  * Resolve a secret: try env vars first, then {@link secretStore}, then prompt (without echo) and store if TTY.
- * @param {string} secretName - Name used in the store (e.g. "openai-api-key").
- * @param {...string} envVarNames - Env var names to check in order (e.g. "OPENAI_API_KEY").
+ * @param {string} secretName - Name used in the store (e.g. "pushover-user-key").
+ * @param {...string} envVarNames - Env var names to check in order (e.g. "PUSHOVER_USER_KEY").
  * @returns {Promise<string>} The secret value.
  * @throws {Error} When value is not set and stdin is not a TTY.
  */
@@ -75,35 +75,6 @@ export async function getPushoverCredentials(app, options = {}) {
     options,
   );
   return { userKey, appToken };
-}
-
-/** True when the URL points at an OpenCode endpoint (opencode.ai or a subdomain). */
-export function isOpenCodeEndpoint(baseURL) {
-  if (!baseURL) return false;
-  let host;
-  try {
-    host = new URL(baseURL).hostname.toLowerCase();
-  } catch {
-    return false;
-  }
-  return host === "opencode.ai" || host.endsWith(".opencode.ai");
-}
-
-/**
- * OpenAI-compatible credentials for the configured endpoint. An OpenCode endpoint is
- * authenticated with the OpenCode API key, everything else with the OpenAI one.
- * @param {{ env?: object, store?: object, isTTY?: boolean, ask?: Function }} [options]
- *   Injectable dependencies, mainly for tests.
- */
-export async function getOpenAICredentials({ env, store, isTTY, ask } = {}) {
-  const options = { env, store, isTTY, ask };
-  const baseURL = await resolveSecret("openai-base-url", ["OPENAI_BASE_URL"], options);
-  const [secretName, ...envVarNames] = isOpenCodeEndpoint(baseURL)
-    ? ["opencode-api-key", "OPENCODE_API_KEY"]
-    : ["openai-api-key", "OPENAI_API_KEY"];
-  const apiKey = await resolveSecret(secretName, envVarNames, options);
-  const model = await resolveSecret("openai-model", ["OPENAI_DEFAULT_MODEL"], options);
-  return { apiKey, baseURL, model };
 }
 
 export async function gopassPassword(name) {

@@ -63,16 +63,11 @@ customCommands:
     description: "Commit with AI generated message"
     commandMenu:
       - key: I
-        command: "git cgen"
-        context: "status, files"
-        description: "AI generated message"
-        output: terminal
-      - key: O
         command: "git cpi"
         context: "status, files"
         description: "Commit using Pi"
         output: terminal
-      - key: P
+      - key: O
         command: "git spi"
         context: "status, files"
         description: "Split commit using Pi"

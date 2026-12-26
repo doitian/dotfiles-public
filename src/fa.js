@@ -3,7 +3,6 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { $ } from "bun";
-import { THINKING_EFFORTS } from "./lib/ai-thinking.js";
 import { readCache, writeCache } from "./lib/cache.js";
 import { home, stateDir } from "./lib/env.js";
 import { fzf, queryHistoryFile } from "./lib/fzf.js";
@@ -23,6 +22,7 @@ function output(result) {
 }
 
 const MODEL_CACHE_TTL_MS = 60 * 60 * 1000;
+const THINKING_EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
 const EFFORT_LEVELS = THINKING_EFFORTS.filter((level) => level !== "none");
 const AGY_EFFORT_LEVELS = EFFORT_LEVELS.filter((level) => level !== "minimal");
 const AGY_EFFORT_SUFFIX = new RegExp(`-(?:${THINKING_EFFORTS.join("|")})$`);
