@@ -2,14 +2,14 @@
   "dismissed": {},
   "skills": {
     "agent-berth": {
-      "commit": "b9fc940b0e3eff3e273d33e2f94e66047998b4ea",
+      "commit": "7fb8c45f4cb54f1a7b9e7f45edd32a2a1affcb05",
       "installedAt": "2026-10-17T00:49:38.893Z",
-      "skillFolderHash": "80e26c49545caf58630cb78f2ad343e2b00d8d1a",
+      "skillFolderHash": "b9cdf3cf58c29d163d2a931a59e40863f0f588db",
       "skillPath": ".agents/skills/agent-berth/SKILL.md",
       "source": "doitian/agent-berth",
       "sourceType": "github",
       "sourceUrl": "https://github.com/doitian/agent-berth.git",
-      "updatedAt": "2026-12-24T15:09:23.704Z"
+      "updatedAt": "2026-12-26T10:37:58.749Z"
     },
     "browser-harness": {
       "commit": "7e378be413d4d16eefd72b7592453b8d5cafea17",
