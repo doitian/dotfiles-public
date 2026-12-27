@@ -103,6 +103,23 @@ run_windows = [
   "$installer = Join-Path ([IO.Path]::GetTempPath()) 'agy-install.ps1'; try { & $installer --skip-aliases } finally { Remove-Item -LiteralPath $installer -Force -ErrorAction SilentlyContinue }",
 ]
 
+[tasks."g:add:composio"]
+hide = true
+description = "Install Composio CLI"
+dir = "~"
+shell = "{% if os() == 'windows' %}pwsh -NoLogo -NoProfile -ExecutionPolicy Bypass -Command{% else %}bash -c -o errexit -o pipefail{% endif %}"
+run = "curl -fsSL https://composio.dev/install | sh -s -- --no-plugins"
+run_windows = '''
+$ErrorActionPreference = 'Stop'
+$installer = Join-Path ([IO.Path]::GetTempPath()) ("composio-install-{0}.ps1" -f [guid]::NewGuid())
+try {
+  Invoke-WebRequest 'https://raw.githubusercontent.com/ComposioHQ/composio/next/install.ps1' -OutFile $installer
+  & $installer
+} finally {
+  Remove-Item -LiteralPath $installer -Force -ErrorAction SilentlyContinue
+}
+'''
+
 [tasks."g:clean:all"]
 hide = true
 dir = "~"

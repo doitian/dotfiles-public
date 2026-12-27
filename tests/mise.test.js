@@ -131,6 +131,21 @@ printf '#!/bin/bash\necho unexpected\n' > "$out"
   expect(result.stderr).toContain("Expected agy install invocation not found in install.sh");
 });
 
+test("installer composio selects the documented platform installer", async () => {
+  const result = await sandbox.run(["tasks", "info", "--json", "g:add:composio"]);
+  expect(result.exitCode, result.stderr).toBe(0);
+  const task = JSON.parse(result.stdout);
+  expect(task.shell).toBe(windows
+    ? "pwsh -NoLogo -NoProfile -ExecutionPolicy Bypass -Command"
+    : "bash -c -o errexit -o pipefail");
+  const script = task.run.join("\n");
+  expect(script).toContain(windows
+    ? "https://raw.githubusercontent.com/ComposioHQ/composio/next/install.ps1"
+    : "https://composio.dev/install | sh -s -- --no-plugins");
+  expect(script).not.toContain(windows ? "curl" : "Invoke-WebRequest");
+  await run("run", "--dry-run", "g:add:composio");
+});
+
 test("g:up alias pulls the local checkouts, chooses the platform updater, and then cleans up", async () => {
   const output = await run("run", "--dry-run", "g:up");
   const repos = "g-up-repos";
