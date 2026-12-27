@@ -17,11 +17,16 @@ autocmd("CmdwinEnter", "*", function()
 end)
 
 -- edit qf: set ma | ... | cgetb
-autocmd("FileType", { "qf" }, function()
+autocmd("FileType", { "qf" }, function(event)
   vim.opt_local.errorformat = "%f|%l col %c|%m"
 
-  if vim.o.buftype ~= "quickfix" then
-    pcall(vim.keymap.del, "n", "q", { buffer = true })
+  local buf = event.buf
+  if vim.bo[buf].buftype ~= "quickfix" then
+    -- LazyVim unlists qf buffers and maps `q` to close them from a scheduled callback
+    vim.bo[buf].buflisted = true
+    vim.schedule(function()
+      pcall(vim.keymap.del, "n", "q", { buffer = buf })
+    end)
   end
 end)
 
@@ -39,18 +44,6 @@ autocmd("SwapExists", "*", function()
     vim.notify("auto select: " .. vim.v.swapchoice, "warn", { title = "SwapExists" })
   end
 end)
-
-local ft_maps = {
-  PULLREQ_EDITMSG = "gitcommit",
-  ["*.qf"] = "qf",
-  ["*.bats"] = "bats.sh",
-  ["*.anki"] = "anki.html",
-}
-for pattern, ft in pairs(ft_maps) do
-  autocmd({ "BufNewFile", "BufRead" }, pattern, function()
-    vim.opt_local.filetype = ft
-  end)
-end
 
 if vim.fn.has("win32") == 1 then
   autocmd("FileType", "gitcommit", function()

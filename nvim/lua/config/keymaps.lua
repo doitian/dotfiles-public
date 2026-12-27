@@ -4,7 +4,12 @@
 -- vim: foldmethod=marker
 
 local map = vim.keymap.set
-local unmap = vim.keymap.del
+-- a default that LazyVim no longer defines must not stop the rest of this file
+local function unmap(modes, lhs)
+  for _, mode in ipairs(type(modes) == "table" and modes or { modes }) do
+    pcall(vim.keymap.del, mode, lhs)
+  end
+end
 
 -- editor {{{1
 map("n", "<Leader>v", "`[v`]", { desc = "Select yanked/pasted" })
@@ -58,8 +63,8 @@ map("n", "<p", "<Cmd>exec 'put! '.v:register.\"<Bar>keepjump norm '[\"<CR>", { d
 map("n", ">gp", "<Cmd>exec 'put '.v:register<CR>j", { desc = "Paste below" })
 map("n", "<gp", "<Cmd>exec 'put! '.v:register<CR>j", { desc = "Paste above" })
 map("x", "&", ":&&<CR>", { desc = "Repeat substitution on selected lines" })
-pcall(unmap, { "s" }, ">")
-pcall(unmap, { "s" }, "<")
+unmap("s", ">")
+unmap("s", "<")
 
 map("i", "<C-M-BS>", "<C-u>")
 
@@ -77,7 +82,7 @@ map("n", "<Leader><C-l>", function()
   vim.cmd("noh")
   local mc_ns = vim.api.nvim_create_namespace("nvim.multicursor")
   vim.api.nvim_buf_clear_namespace(0, mc_ns, 0, -1)
-end, { expr = true, desc = "Clear hlsearch and multicursor" })
+end, { desc = "Clear hlsearch and multicursor" })
 
 -- windows {{{1
 map("n", "<Leader>wk", "<Cmd>Close<CR>", { desc = "Close disturbing windows" })

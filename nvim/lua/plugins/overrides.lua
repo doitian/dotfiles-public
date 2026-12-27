@@ -20,17 +20,6 @@ function LazyVim.root.bufpath(buf)
   return LazyVim.root.realpath(path)
 end
 
--- TypeScript 7's native language server. Prefer Bun's installation, then
--- Mason's; without either, fall back to LazyVim's vtsls.
-local typescript_native_cmd
-for _, path in ipairs({ "~/.bun/bin/tsc", "~/.local/share/nvim/mason/bin/tsc" }) do
-  path = vim.fn.expand(path)
-  if vim.fn.executable(path) == 1 then
-    typescript_native_cmd = path
-    break
-  end
-end
-
 local function native_snippet_key(key)
   return function()
     if vim.fn.pumvisible() == 0 or not vim.snippet.active() then
@@ -169,7 +158,7 @@ return {
           { "<Leader>bnd", "<Cmd>BufferLineSortByDirectory<CR>", desc = "Sort buffers by directory" },
           { "<Leader>bne", "<Cmd>BufferLineSortByExtension<CR>", desc = "Sort buffers by extension" },
           { "<Leader>bnr", "<Cmd>BufferLineSortByRelativeDirectory<CR>", desc = "Sort buffers by relative directory" },
-          { "<Leader>bnt", "<Cmd>BufferLineSortByTabs<CR>", desc = "Sort buffers by tags" },
+          { "<Leader>bnt", "<Cmd>BufferLineSortByTabs<CR>", desc = "Sort buffers by tabs" },
           { "<Leader>1", nth(1) },
           { "<Leader>2", nth(2) },
           { "<Leader>3", nth(3) },
@@ -509,23 +498,6 @@ return {
               end
             end
           end,
-        },
-        vtsls = { enabled = typescript_native_cmd == nil },
-        typescript_native = {
-          enabled = typescript_native_cmd ~= nil,
-          cmd = { typescript_native_cmd, "--lsp", "--stdio" },
-          filetypes = {
-            "javascript",
-            "javascriptreact",
-            "typescript",
-            "typescriptreact",
-          },
-          root_markers = {
-            "tsconfig.json",
-            "jsconfig.json",
-            "package.json",
-            ".git",
-          },
         },
         harper_ls = {
           -- Enable when `.harper-dictionary.txt` is found in the cwd

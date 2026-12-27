@@ -26,6 +26,17 @@ if vim.tbl_contains(vim.v.argv, "--embed") then
   vim.opt.guifont = "CartographCF Nerd Font:h12"
 end
 
+vim.filetype.add({
+  extension = {
+    anki = "anki.html",
+    bats = "bats.sh",
+    qf = "qf",
+  },
+  filename = {
+    PULLREQ_EDITMSG = "gitcommit",
+  },
+})
+
 vim.g.netrw_winsize = -40
 vim.g.netrw_banner = 0
 vim.g.netrw_liststyle = 3

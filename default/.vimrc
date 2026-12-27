@@ -65,6 +65,8 @@ syntax enable
 
 " Plugins Options {{{1
 let g:netrw_banner = 0
+" otherwise .netrwhist lands in ~/.config/nvim, the first rtp entry
+let g:netrw_home = $HOME.'/.local/state/vim'
 let g:netrw_liststyle = 3
 let g:netrw_winsize = -40
 
@@ -184,8 +186,8 @@ runtime macros/matchit.vim
 " leader {{{2
 let mapleader = ' '
 let g:mapleader = ' '
-let maplocalleader = '\\'
-let g:maplocalleader = '\\'
+let maplocalleader = '\'
+let g:maplocalleader = '\'
 set wildcharm=<C-Z>
 
 " editor {{{2
@@ -197,8 +199,8 @@ nnoremap <Leader>v `[v`]
 nnoremap Y y$
 nnoremap <Leader>d "_d
 xnoremap <Leader>d "_d
-nnoremap <Leader>D "_d$
-xnoremap <Leader>D "_d$
+nnoremap <Leader>D "_D
+xnoremap <Leader>D "_D
 nnoremap <Leader>p "0p
 xnoremap <Leader>p "0p
 nnoremap <Leader>P "0P
@@ -211,8 +213,8 @@ if exists('$TMUX') && exists('$SSH_TTY')
   xmap <Leader>Y <Plug>(TmuxYankLine)
 else
   xnoremap <Leader>y "+y
-  nnoremap <Leader>Y "+y$
-  xnoremap <Leader>Y "+y$
+  nnoremap <Leader>Y "+Y
+  xnoremap <Leader>Y "+Y
 end
 nnoremap <Leader>cy <Cmd>let @" = '@'.substitute(fnamemodify(expand('%'), ':.'), '\\', '/', 'g')<CR>
 nnoremap <Leader>cY <Cmd>let @" = '@'.substitute(fnamemodify(expand('%'), ':.'), '\\', '/', 'g').'#L'.line('.')<CR>
@@ -229,8 +231,11 @@ inoremap . .<C-G>u
 inoremap ; ;<C-G>u
 xnoremap < <gv
 xnoremap > >gv
-nnoremap gx <Cmd>call job_start(['open',expand('<cfile>')])<CR>
-xnoremap gx y<Cmd>call job_start(['open',@"])<CR>
+" Neovim and newer Vim ship gx; netrw's is disabled above
+if !has('nvim') && !filereadable($VIMRUNTIME.'/plugin/openPlugin.vim')
+  nnoremap gx <Cmd>call job_start(['open',expand('<cfile>')])<CR>
+  xnoremap gx y<Cmd>call job_start(['open',@"])<CR>
+endif
 nnoremap ]<Space> <Cmd>call append(line('.'), repeat([''], v:count1))<CR>
 nnoremap [<Space> <Cmd>call append(line('.')-1, repeat([''], v:count1))<CR>
 nnoremap & <Cmd>&&<CR>
@@ -343,11 +348,12 @@ nnoremap <Leader><Tab>[ gT
 nnoremap <Leader>fj <Cmd>drop `jrnl -p`<CR>
 
 " complete {{{2
-imap <expr> <Tab>   vsnip#jumpable(1)  ? '<Plug>(vsnip-jump-next)' : '<Tab>'
-smap <expr> <Tab>   vsnip#jumpable(1)  ? '<Plug>(vsnip-jump-next)' : '<Tab>'
-imap <expr> <S-Tab> vsnip#jumpable(-1) ? '<Plug>(vsnip-jump-prev)' : '<S-Tab>'
-smap <expr> <S-Tab> vsnip#jumpable(-1) ? '<Plug>(vsnip-jump-prev)' : '<S-Tab>'
-imap <expr> <C-L>   vsnip#expandable() ? '<Plug>(vsnip-expand)' : '<Plug>(MUcompleteFwd)'
+" the plugins are missing until :PackUpdate has run
+imap <expr> <Tab>   exists(':VsnipOpen') && vsnip#jumpable(1)  ? '<Plug>(vsnip-jump-next)' : '<Tab>'
+smap <expr> <Tab>   exists(':VsnipOpen') && vsnip#jumpable(1)  ? '<Plug>(vsnip-jump-next)' : '<Tab>'
+imap <expr> <S-Tab> exists(':VsnipOpen') && vsnip#jumpable(-1) ? '<Plug>(vsnip-jump-prev)' : '<S-Tab>'
+smap <expr> <S-Tab> exists(':VsnipOpen') && vsnip#jumpable(-1) ? '<Plug>(vsnip-jump-prev)' : '<S-Tab>'
+imap <expr> <C-L>   exists(':VsnipOpen') && vsnip#expandable() ? '<Plug>(vsnip-expand)' : empty(maparg('<lt>Plug>(MUcompleteFwd)', 'i')) ? '' : '<Plug>(MUcompleteFwd)'
 imap <expr> <CR>    pumvisible() ? '<C-Y>' : '<CR>'
 " always insert newline
 inoremap <expr> <C-J> pumvisible() ? "<C-E><C-J>" : "<C-J>"
@@ -383,7 +389,9 @@ augroup vimrc_au
         \ if line("'\"") > 1 && line("'\"") <= line('$') && &filetype !=# 'gitcommit' |
         \   exe 'normal! g`"zv' |
         \ endif
-  autocmd SwapExists * echow "swap exists" | let v:swapchoice=exists('b:swapchoice')?b:swapchoice:'o'
+  " Neovim has no :echowindow
+  autocmd SwapExists * let v:swapchoice=exists('b:swapchoice')?b:swapchoice:'o' |
+        \ execute (exists(':echowindow') == 2 ? 'echowindow' : 'echomsg') '"swap exists"'
 
   " auto save session
   autocmd VimLeavePre * if v:this_session !=# '' | exec 'sil! mks! '.v:this_session | endif
