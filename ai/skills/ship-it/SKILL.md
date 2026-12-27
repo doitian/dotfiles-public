@@ -1,6 +1,7 @@
 ---
 name: ship-it
-description: Wrap up the current task — commit, push, open a PR if requested, close out the source task, reply to the requester, and clean up
+description: Wrap up the current task — commit, push, ship through a PR or straight to the default branch, close out the source task, reply to the requester, and clean up
+argument-hint: "[ff | pr]"
 disable-model-invocation: true
 ---
 # Ship it
@@ -8,18 +9,37 @@ disable-model-invocation: true
 Finish the current task end to end. Work through the steps in order and skip
 any that don't apply. Stop and report if a step fails rather than pressing on.
 
+## Modes
+
+- `ff`: skip the PR and fast-forward the default branch.
+- `pr`: always use a feature branch and a PR.
+- No argument: push the current branch; open a PR only if the user asked.
+
 ## 1. Commit and push
 
 - Review `git status` and the diff. Commit only the task's changes; leave
   unrelated work in the tree untouched and mention it.
 - Commit using the **git-commit** skill, or **split-commit** if the changes
   span several concerns.
-- Push the branch, with `-u` if it has no upstream. If on the default branch
-  and a PR is wanted, branch first.
+- If a PR is wanted and you are on the default branch, branch first.
+- Push the branch, with `-u` if it has no upstream. For `ff`, go to step 2.
 
-## 2. Pull request
+## 2. Ship
 
-Only if the user asked for one. Create it with the **create-pr** skill.
+### `ff`
+
+Never force-push the default branch or bypass its protection.
+
+1. Fetch, and rebase onto the remote default branch if it has moved. Stop if
+   `origin/<default>..HEAD` includes commits from outside the task.
+2. `git push origin HEAD:<default>`, then fast-forward the local default
+   branch.
+3. If the work was on a feature branch, switch off it and delete it locally
+   and on the remote, once all its commits are on the default branch.
+
+### PR
+
+Create it with the **create-pr** skill, or update the branch's open PR.
 Link the source task (issue, ticket, thread) in the body only if everyone
 who can see the PR can also see the source task, or the user explicitly
 approves sharing the link. If visibility is uncertain, omit the link and
