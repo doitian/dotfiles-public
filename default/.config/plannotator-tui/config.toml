@@ -1,0 +1,28 @@
+[ui]
+theme = "light"
+
+[review]
+theme = "light"
+background = "terminal"
+
+[colors]
+accent = "#1e66f5"
+heading = "#8839ef"
+comment = "#df8e1d"
+looks-good = "#40a02b"
+delete = "#d20f39"
+comment-bg = "#f9e2af"
+looks-good-bg = "#a6e3a1"
+block = "#dce0e8"
+toolbar = "#ccd0da"
+cursor = "#bcc0cc"
+selection = "#bcc0cc"
+code = "#df8e1d"
+code-keyword = "#8839ef"
+code-string = "#40a02b"
+code-number = "#fe640b"
+code-function = "#1e66f5"
+code-type = "#179299"
+code-comment = "#8c8fa1"
+search = "#bcc0cc"
+search-current = "#f5c2e7"
