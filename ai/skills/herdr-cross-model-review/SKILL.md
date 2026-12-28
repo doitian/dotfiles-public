@@ -1,6 +1,6 @@
 ---
 name: herdr-cross-model-review
-description: Get the current changes reviewed by a second coding agent on a different model, started through herdr-core (hc) in the same folder. Takes the reviewer from what the user says, else from `.compound-engineering/config.local.yaml`, else asks. The reviewer tries to break the change and reports findings without editing anything; this session then checks each finding against the code before showing it. Use when asked for a cross-model review, a second opinion on a diff from another model or agent, or to have grok, codex, claude, pi or opencode review the current work.
+description: Get the current changes reviewed by a second coding agent on a different model, started through herdr-core (hc) in the same folder. Takes the reviewer from what the user says, else from `.compound-engineering/config.local.yaml` unless that names a model from this session's own provider, else asks. The reviewer tries to break the change and reports findings without editing anything; this session then checks each finding against the code before showing it. Use when asked for a cross-model review, a second opinion on a diff from another model or agent, or to have grok, codex, claude, pi or opencode review the current work.
 ---
 
 # Cross-model review with herdr-core
@@ -20,8 +20,11 @@ Take the first of these that names an agent:
    - `cross_model_peer`: the agent
    - `cross_model_model`: its model
    - `cross_model_effort`: its reasoning effort
-3. **Ask the user** which agent to use, and which model if they care. Do this when the file doesn't exist or sets no
-   `cross_model_peer`. Offer the agents that are installed, and never pick one yourself.
+
+   Skip all three keys when the model they configure is from the same provider as yours.
+3. **Ask the user** which agent to use, and which model if they care. Do this when the file doesn't exist, sets no
+   `cross_model_peer`, or was skipped for naming your own provider; in that last case, say so when you ask. Offer the
+   agents that are installed, and never pick one yourself.
 
 The file's model and effort belong to its `cross_model_peer`. When the user names a different agent, ignore them. What
 the user says about model or effort beats the file. With no model set, leave the flag out and the agent uses its own
@@ -29,12 +32,11 @@ default.
 
 `cross_model_review_mode: off` in the file means no review unless the user asked for this one.
 
-Then check whether the reviewer is really a different model. Compare model families (Claude, GPT, Grok, Gemini...),
-not agent names: `pi`, `omp` and `opencode` can run any of them, so go by the model id.
+To tell whether two models share a provider, compare who makes them (Anthropic, OpenAI, xAI, Google...), not agent
+names or the service that hosts them: `pi`, `omp` and `opencode` can run any of them, so go by the model id.
 
-- **Different family from yours:** an independent review.
-- **Same family:** not a cross-model review. If the file chose it, ask the user for another agent. If the user chose
-  it, go ahead and say so in the report.
+- **Different provider from yours:** an independent review.
+- **Same provider:** not a cross-model review. Only go ahead when the user chose it, and say so in the report.
 - **Can't tell** (no model id on either side): go ahead, and say independence is unverified.
 
 If the agent isn't installed, or it refuses the model or effort, stop and tell the user. Never swap in another agent,
