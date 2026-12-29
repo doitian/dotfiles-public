@@ -1,5 +1,7 @@
 require("hs.ipc") -- enables the `hs` command line tool
 
+local HOME = os.getenv("HOME")
+
 -- Tap Control to send Escape; hold it to keep it a normal modifier.
 
 local CTRL_KEYCODES = { [59] = true, [62] = true } -- left and right control
@@ -95,28 +97,33 @@ function leaderModal:exited()
   leaderTimeout:stop()
 end
 
--- Option+Shift+Control+p: fuzzy-search gopass entries. Enter copies the password;
--- Cmd+Enter also pastes it into the window that was focused before the picker.
+-- Fuzzy pickers. Enter copies the result; Cmd+Enter also pastes it into the window
+-- that was focused before the picker.
 
-local GOPASS = "/opt/homebrew/bin/gopass"
+local pickerTasks = {} -- retained so running tasks are not garbage-collected
 
-local gopassTasks = {} -- retained so running tasks are not garbage-collected
-
-local function runGopass(args, callback)
+local function runTask(path, args, callback)
   local task
-  task = hs.task.new(GOPASS, function(code, out, err)
-    gopassTasks[task] = nil
+  task = hs.task.new(path, function(code, out, err)
+    pickerTasks[task] = nil
     callback(code, out, err)
   end, args)
-  gopassTasks[task] = true
+  if not task then
+    callback(1, "", "cannot run " .. path)
+    return
+  end
+  pickerTasks[task] = true
   local env = task:environment()
   env.PATH = "/opt/homebrew/bin:" .. (env.PATH or "/usr/bin:/bin") -- gopass needs gpg
   task:setEnvironment(env)
-  task:start()
+  if not task:start() then
+    pickerTasks[task] = nil
+    callback(1, "", "cannot run " .. path)
+  end
 end
 
-local function alertGopassError(err)
-  hs.alert.show("gopass failed: " .. (err or ""):sub(1, 200), 3)
+local function alertFailure(command, err)
+  hs.alert.show(command .. " failed: " .. (err or ""):sub(1, 200), 3)
 end
 
 -- fzf-style scoring (after fzf's v1 algorithm): each query char earns points,
@@ -174,6 +181,7 @@ local function fuzzyScore(text, term)
 end
 
 -- Space-separated terms must all match, as in fzf; lowercase queries ignore case.
+-- Choices are matched on `search`, or on `text` without one.
 local function fuzzyFilter(choices, query)
   local terms = {}
   for term in query:gmatch("%S+") do
@@ -186,7 +194,10 @@ local function fuzzyFilter(choices, query)
 
   local matches = {}
   for _, choice in ipairs(choices) do
-    local text = caseSensitive and choice.text or choice.lower
+    local text = choice.search or choice.text
+    if not caseSensitive then
+      text = text:lower()
+    end
     local total = 0
     for _, term in ipairs(terms) do
       local score = fuzzyScore(text, term)
@@ -217,11 +228,6 @@ local function fuzzyFilter(choices, query)
   return filtered
 end
 
-local passChoices = {}
-local passVisibleCount = 0
-local passTargetWindow = nil
-local passPasteRequested = false
-
 local PASTE_FOCUS_ATTEMPTS = 20
 local PASTE_FOCUS_DELAY = 0.05
 
@@ -244,84 +250,215 @@ local function pasteIntoWindow(window, entry, attempt)
   end)
 end
 
-local passChooser = hs.chooser.new(function(choice)
-  local shouldPaste, target = passPasteRequested, passTargetWindow
-  passPasteRequested = false
-  if not choice then
-    return
-  end
-  runGopass({ "show", "-c", choice.text }, function(code, _, err)
-    if code ~= 0 then
-      alertGopassError(err)
-    elseif shouldPaste then
-      pasteIntoWindow(target, choice.text, 1)
-    else
-      hs.alert.show("copied: " .. choice.text, 1)
-    end
-  end)
-end)
-passChooser:placeholderText("gopass")
-
--- With a query callback set, the chooser skips its own substring filtering.
-local function showPassMatches(query)
-  local filtered = fuzzyFilter(passChoices, query or "")
-  passVisibleCount = #filtered
-  passChooser:choices(filtered)
-  if passVisibleCount > 0 then
-    passChooser:selectedRow(1)
+local function announceCopied(session, label)
+  if session.paste then
+    pasteIntoWindow(session.target, label, 1)
+  else
+    hs.alert.show("copied: " .. label, 1)
   end
 end
-passChooser:queryChangedCallback(showPassMatches)
 
 local KEY_UP = hs.keycodes.map.up
 local KEY_DOWN = hs.keycodes.map.down
 local KEY_RETURN = hs.keycodes.map["return"]
 local KEY_PAD_ENTER = hs.keycodes.map.padenter
 
--- The query field otherwise treats Up/Down as start/end of line once it has text.
-local function handlePassChooserKey(event)
-  if not passChooser:isVisible() then
-    return false
+local pickers = {}
+
+local function newPicker()
+  local picker = {}
+  local session, choicesFor, onChoose
+  local visibleCount = 0
+
+  local chooser = hs.chooser.new(function(choice)
+    if choice then
+      onChoose(choice, session)
+    end
+  end)
+
+  -- With a query callback set, the chooser skips its own substring filtering.
+  local function refresh(query)
+    local choices = choicesFor(query or "")
+    visibleCount = #choices
+    chooser:choices(choices)
+    if visibleCount > 0 then
+      chooser:selectedRow(1)
+    end
   end
-  local keyCode = event:getKeyCode()
-  local flags = event:getFlags()
-  if (keyCode == KEY_RETURN or keyCode == KEY_PAD_ENTER) and flags:containExactly({ "cmd" }) then
-    if passVisibleCount > 0 then
-      passPasteRequested = true
-      passChooser:select()
+  chooser:queryChangedCallback(refresh)
+
+  -- Remembers the window to paste into, so call it before showing anything.
+  function picker.begin()
+    local target = chooser:isVisible() and session.target or hs.window.focusedWindow()
+    session = { target = target, paste = false }
+  end
+
+  function picker.show(placeholder, getChoices, callback)
+    choicesFor, onChoose = getChoices, callback
+    chooser:placeholderText(placeholder)
+    chooser:query(nil)
+    refresh("")
+    chooser:show()
+  end
+
+  -- The query field otherwise treats Up/Down as start/end of line once it has text.
+  function picker.handleKey(event)
+    if not chooser:isVisible() then
+      return false
+    end
+    local keyCode = event:getKeyCode()
+    local flags = event:getFlags()
+    if (keyCode == KEY_RETURN or keyCode == KEY_PAD_ENTER) and flags:containExactly({ "cmd" }) then
+      if visibleCount > 0 then
+        session.paste = true
+        chooser:select()
+      end
+      return true
+    end
+    local step = (keyCode == KEY_UP and -1) or (keyCode == KEY_DOWN and 1)
+    if not step or flags.cmd or flags.alt or flags.ctrl or flags.shift then
+      return false
+    end
+    if visibleCount > 0 then
+      chooser:selectedRow(math.max(1, math.min(visibleCount, chooser:selectedRow() + step)))
     end
     return true
   end
-  local step = (keyCode == KEY_UP and -1) or (keyCode == KEY_DOWN and 1)
-  if not step or flags.cmd or flags.alt or flags.ctrl or flags.shift then
-    return false
-  end
-  if passVisibleCount > 0 then
-    local row = math.max(1, math.min(passVisibleCount, passChooser:selectedRow() + step))
-    passChooser:selectedRow(row)
-  end
-  return true
+
+  pickers[#pickers + 1] = picker
+  return picker
 end
 
-local function gopassPicker()
-  if not passChooser:isVisible() then
-    passTargetWindow = hs.window.focusedWindow()
+local function handlePickerKey(event)
+  for _, picker in ipairs(pickers) do
+    if picker.handleKey(event) then
+      return true
+    end
   end
-  runGopass({ "ls", "--flat" }, function(code, out, err)
+  return false
+end
+
+-- Option+Shift+Control+p: pick a gopass entry and copy its password.
+
+local GOPASS = "/opt/homebrew/bin/gopass"
+local passPicker = newPicker()
+
+local function copyPassword(choice, session)
+  runTask(GOPASS, { "show", "-c", choice.text }, function(code, _, err)
     if code ~= 0 then
-      alertGopassError(err)
+      alertFailure("gopass", err)
       return
     end
-    passChoices = {}
-    for line in out:gmatch("[^\r\n]+") do
-      passChoices[#passChoices + 1] = { text = line, lower = line:lower() }
-    end
-    passChooser:query(nil)
-    showPassMatches("")
-    passChooser:show()
+    announceCopied(session, choice.text)
   end)
 end
-hs.hotkey.bind({ "alt", "shift", "ctrl" }, "p", gopassPicker)
+
+hs.hotkey.bind({ "alt", "shift", "ctrl" }, "p", function()
+  passPicker.begin()
+  runTask(GOPASS, { "ls", "--flat" }, function(code, out, err)
+    if code ~= 0 then
+      alertFailure("gopass", err)
+      return
+    end
+    local choices = {}
+    for line in out:gmatch("[^\r\n]+") do
+      choices[#choices + 1] = { text = line }
+    end
+    passPicker.show("gopass", function(query)
+      return fuzzyFilter(choices, query)
+    end, copyPassword)
+  end)
+end)
+
+-- Option+Shift+Control+;: pick a snippet, fill its tabstops, and copy the result.
+
+local SNIPPETS = HOME .. "/.dotfiles/repos/public/dist/snippets"
+local snippetPicker = newPicker()
+
+local function valueChoice(value, hint)
+  return { text = value == "" and "(empty)" or value, subText = hint, value = value }
+end
+
+-- Offers the matching choices, or the placeholder, followed by the typed text as is.
+local function tabstopChoices(tabstop, query)
+  local choices = {}
+  if tabstop.choices then
+    for i, value in ipairs(tabstop.choices) do
+      choices[i] = valueChoice(value)
+    end
+    choices = fuzzyFilter(choices, query)
+  elseif query == "" and tabstop.default ~= "" then
+    choices[1] = valueChoice(tabstop.default, "Default")
+  end
+  choices[#choices + 1] = valueChoice(query, "Use the typed text")
+  return choices
+end
+
+local function copySnippet(snippet, values, session)
+  local args = { "print", "--", snippet.name }
+  for _, value in ipairs(values) do
+    args[#args + 1] = value
+  end
+  runTask(SNIPPETS, args, function(code, out, err)
+    if code ~= 0 then
+      alertFailure("snippets", err)
+      return
+    end
+    hs.pasteboard.setContents(out)
+    announceCopied(session, snippet.name)
+  end)
+end
+
+local function fillTabstops(snippet, values, session)
+  local tabstop = snippet.tabstops[#values + 1]
+  if not tabstop or tabstop.number == 0 then
+    copySnippet(snippet, values, session)
+    return
+  end
+  snippetPicker.show(string.format("$%d in %s", tabstop.number, snippet.name), function(query)
+    return tabstopChoices(tabstop, query)
+  end, function(choice)
+    values[#values + 1] = choice.value
+    -- The chooser is still closing here, so let it finish before it reopens.
+    hs.timer.doAfter(0, function()
+      fillTabstops(snippet, values, session)
+    end)
+  end)
+end
+
+hs.hotkey.bind({ "alt", "shift", "ctrl" }, ";", function()
+  snippetPicker.begin()
+  runTask(SNIPPETS, { "list", "--json" }, function(code, out, err)
+    if code ~= 0 then
+      alertFailure("snippets", err)
+      return
+    end
+    local snippets = hs.json.decode(out)
+    local choices = {}
+    for i, snippet in ipairs(snippets) do
+      local prefixes = table.concat(snippet.prefixes, ", ")
+      local details = {}
+      for _, detail in ipairs({ prefixes, (snippet.preview:gsub("%s+", " ")) }) do
+        if detail ~= "" then
+          details[#details + 1] = detail
+        end
+      end
+      choices[i] = {
+        text = snippet.name,
+        subText = table.concat(details, " · "),
+        search = prefixes .. " " .. snippet.name,
+        index = i,
+      }
+    end
+    snippetPicker.show("snippets", function(query)
+      return fuzzyFilter(choices, query)
+    end, function(choice, session)
+      hs.timer.doAfter(0, function()
+        fillTabstops(snippets[choice.index], {}, session)
+      end)
+    end)
+  end)
+end)
 
 -- Option+\: dismiss the notification banners currently on screen.
 -- Banners hide their close button from the accessibility tree and only offer it
@@ -408,7 +545,7 @@ local function handle(event)
       return true
     end
   end
-  if eventType == EVENT_TYPES.keyDown and handlePassChooserKey(event) then
+  if eventType == EVENT_TYPES.keyDown and handlePickerKey(event) then
     return true
   end
   return markModifierUse()
@@ -416,7 +553,6 @@ end
 
 -- Menu bar agent-berth status, mirroring waybar's custom/agent-berth widget.
 
-local HOME = os.getenv("HOME")
 local AGENT_BERTH_SCRIPT = HOME .. "/.config/waybar/agent-berth.sh"
 local AGENT_BERTH_INTERVAL = 5
 local AGENT_BERTH_FONT = { name = "CartographCFNF", size = 14 } -- Nerd Font for the status glyphs
