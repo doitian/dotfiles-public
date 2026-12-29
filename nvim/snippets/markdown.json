@@ -51,5 +51,38 @@
       "",
       "## Synopsis"
     ]
+  },
+  "Agent ➤ Pi": {
+    "prefix": "amepi",
+    "body": [
+      "pi${1| w/ radius/deepseek-v4.1-flash-1214, w/ radius/deepseek-v4.1-flash-1214:medium, w/ radius/deepseek-v4.1-flash-1214:high, w/ radius/deepseek-v4.1-flash-1214:xhigh, w/ radius/gemini-4-neon, w/ radius/gemini-4-neon:medium, w/ radius/gemini-4-neon:high, w/ radius/gemini-4-neon:xhigh, w/ anthropic/claude-opus-5-5, w/ anthropic/claude-opus-5-5:medium, w/ anthropic/claude-opus-5-5:high, w/ anthropic/claude-opus-5-5:xhigh, w/ anthropic/claude-fable-5-2, w/ anthropic/claude-fable-5-2:medium, w/ anthropic/claude-fable-5-2:high, w/ anthropic/claude-fable-5-2:xhigh, w/ openai-codex/gpt-6.2-sol, w/ openai-codex/gpt-6.2-sol:medium, w/ openai-codex/gpt-6.2-sol:high, w/ openai-codex/gpt-6.2-sol:xhigh, w/ openai-codex/gpt-6.3-astra, w/ openai-codex/gpt-6.3-astra:medium, w/ openai-codex/gpt-6.3-astra:high, w/ openai-codex/gpt-6.3-astra:xhigh|}$0"
+    ],
+    "description": "Insert pi with an optional model and effort"
+  },
+  "Agent ➤ Claude": {
+    "prefix": "amecld",
+    "body": [
+      "claude${1| w/ opus, w/ opus:medium, w/ opus:high, w/ opus:xhigh, w/ fable, w/ fable:medium, w/ fable:high, w/ fable:xhigh|}$0"
+    ],
+    "description": "Insert claude with an optional model and effort"
+  },
+  "Agent ➤ OMP": {
+    "prefix": "ameomp",
+    "body": [
+      "omp${1| w/ radius/deepseek-v4.1-flash-1214, w/ radius/deepseek-v4.1-flash-1214:medium, w/ radius/deepseek-v4.1-flash-1214:high, w/ radius/deepseek-v4.1-flash-1214:xhigh, w/ radius/gemini-4-neon, w/ radius/gemini-4-neon:medium, w/ radius/gemini-4-neon:high, w/ radius/gemini-4-neon:xhigh, w/ anthropic/claude-opus-5-5, w/ anthropic/claude-opus-5-5:medium, w/ anthropic/claude-opus-5-5:high, w/ anthropic/claude-opus-5-5:xhigh, w/ anthropic/claude-fable-5-2, w/ anthropic/claude-fable-5-2:medium, w/ anthropic/claude-fable-5-2:high, w/ anthropic/claude-fable-5-2:xhigh, w/ openai-codex/gpt-6.2-sol, w/ openai-codex/gpt-6.2-sol:medium, w/ openai-codex/gpt-6.2-sol:high, w/ openai-codex/gpt-6.2-sol:xhigh, w/ openai-codex/gpt-6.3-astra, w/ openai-codex/gpt-6.3-astra:medium, w/ openai-codex/gpt-6.3-astra:high, w/ openai-codex/gpt-6.3-astra:xhigh|}$0"
+    ],
+    "description": "Insert omp with an optional model and effort"
+  },
+  "Prompt ➤ Delegate Tasks via Slack List": {
+    "body": [
+      "Delegate the task via the Slack List \"Delegated tasks\". Read the description of the list first."
+    ],
+    "description": "Delegate tasks to other by creating an entry in a Slack list"
+  },
+  "Prompt ➤ Track Dotfiles": {
+    "body": [
+      "Save files into ~/.dotfiles/repos/public/default so ~/.dotfiles/manage.sh can link them into my home folder. The file list is: "
+    ],
+    "description": "Track dotfiles in public dotfiles repo"
   }
 }
