@@ -2,7 +2,17 @@
  * Load VS Code style snippets and expand their bodies.
  */
 import { join } from "node:path";
+import { home } from "./env.js";
 import { exists, readJsoncObject } from "./fs.js";
+import { readClipboard } from "./io.js";
+
+/** The public and private folders shared with Neovim; private snippets win. */
+export function snippetDirs() {
+  return ["public", "private"].map((source) => ({
+    source,
+    dir: join(home(), ".dotfiles", "repos", source, "nvim", "snippets"),
+  }));
+}
 
 // Editors know these names, but outside an editor they have no value.
 const EDITOR_VARIABLE = /^(TM_|WORKSPACE_|CURSOR_|RELATIVE_FILEPATH$|LINE_COMMENT$|BLOCK_COMMENT_)/;
@@ -121,10 +131,6 @@ function* walk(nodes) {
   }
 }
 
-export function usesVariable(nodes, name) {
-  return [...walk(nodes)].some((node) => node.variable === name);
-}
-
 /** Tabstops keyed by number, in the order they are visited: ascending, then $0. */
 function collectTabstops(nodes) {
   const tabstops = new Map();
@@ -187,6 +193,30 @@ export function listTabstops(nodes, options) {
     default: renderTabstop(number),
     ...(choices && { choices }),
   }));
+}
+
+/**
+ * Ask for each tabstop missing from `options.values` except $0, and store the answers there.
+ * @param {(tabstop: ReturnType<typeof listTabstops>[number], text: string) => Promise<string>} ask
+ *   Receives the tabstop and the text expanded so far.
+ */
+export async function fillTabstops(nodes, options, ask) {
+  const { values } = options;
+  for (const { number } of listTabstops(nodes, options)) {
+    if (number === 0 || values.has(number)) continue;
+    const tabstop = listTabstops(nodes, options).find((item) => item.number === number);
+    const answer = await ask(tabstop, renderNodes(nodes, options));
+    // An accepted placeholder stays unset so tabstops nested in it still apply.
+    if (answer !== tabstop.default) values.set(number, answer);
+  }
+}
+
+/** Snippet variables for these nodes, reading the clipboard only when they use it. */
+export async function loadVariables(nodes) {
+  const variables = snippetVariables();
+  const usesClipboard = [...walk(nodes)].some((node) => node.variable === "CLIPBOARD");
+  if (usesClipboard) variables.CLIPBOARD = await readClipboard();
+  return variables;
 }
 
 /** Values of the snippet variables that make sense outside an editor. */

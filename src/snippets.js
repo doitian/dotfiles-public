@@ -2,20 +2,19 @@
 /**
  * List, print and fuzzy-search the global and markdown snippets shared with Neovim.
  */
-import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { home } from "./lib/env.js";
 import { fzf } from "./lib/fzf.js";
-import { readClipboard } from "./lib/io.js";
 import { posixQuote } from "./lib/shell.js";
 import {
+  fillTabstops,
   findSnippet,
   listTabstops,
   loadSnippets,
+  loadVariables,
   parseBody,
   renderNodes,
+  snippetDirs,
   snippetVariables,
-  usesVariable,
 } from "./lib/snippets.js";
 
 const USAGE = `Usage:
@@ -32,12 +31,6 @@ fzf keys while filling a tabstop:
   alt-enter  Use the typed text as is, even when it is empty
 
 Set variables such as TM_FILENAME_BASE in the environment to use them.`;
-
-const REPOS = join(home(), ".dotfiles", "repos");
-const SNIPPET_DIRS = ["public", "private"].map((source) => ({
-  source,
-  dir: join(REPOS, source, "nvim", "snippets"),
-}));
 
 function printList(snippets) {
   const rows = snippets.map(({ prefixes, name, description }) => [
@@ -83,26 +76,15 @@ async function askTabstop({ number, default: value, choices }, soFar) {
 
 async function printSnippet({ name, body }, args, interactive) {
   const nodes = parseBody(body);
-  const variables = snippetVariables();
-  if (usesVariable(nodes, "CLIPBOARD")) variables.CLIPBOARD = await readClipboard();
-
   const values = new Map();
-  const options = { values, variables };
+  const options = { values, variables: await loadVariables(nodes) };
   const tabstops = listTabstops(nodes, options);
   if (args.length > tabstops.length) {
     throw new Error(`${name} takes at most ${tabstops.length} value(s), got ${args.length}`);
   }
   args.forEach((arg, index) => values.set(tabstops[index].number, arg));
 
-  if (interactive) {
-    for (const { number } of tabstops) {
-      if (number === 0 || values.has(number)) continue;
-      const tabstop = listTabstops(nodes, options).find((item) => item.number === number);
-      const answer = await askTabstop(tabstop, renderNodes(nodes, options));
-      // An accepted placeholder stays unset so tabstops nested in it still apply.
-      if (answer !== tabstop.default) values.set(number, answer);
-    }
-  }
+  if (interactive) await fillTabstops(nodes, options, askTabstop);
 
   const text = renderNodes(nodes, options);
   process.stdout.write(process.stdout.isTTY ? `${text}\n` : text);
@@ -140,7 +122,7 @@ async function main() {
     return;
   }
 
-  const snippets = await loadSnippets(SNIPPET_DIRS);
+  const snippets = await loadSnippets(snippetDirs());
   if (command === "list" && args.length === 0) {
     if (values.json) printJson(snippets);
     else printList(snippets);
