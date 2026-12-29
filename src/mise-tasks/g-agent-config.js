@@ -135,6 +135,18 @@ async function patchPiAdvisor({ force = false } = {}) {
   console.log(`Updated ${path}`);
 }
 
+/** Enforce the advisor's thinking effort the same way as Pi's session thinking level. */
+async function patchPiAdvisorEffort() {
+  const path = join(home(), ".pi/agent/advisor.json");
+  const config = await readConfig(path, () => ({}));
+  if (config.advisorEffort === DEFAULT_EFFORT) return;
+
+  config.advisorEffort = DEFAULT_EFFORT;
+  await mkdir(dirname(path), { recursive: true });
+  await Bun.write(path, `${JSON.stringify(config, null, 2)}\n`);
+  console.log(`Updated ${path}`);
+}
+
 const PI_ADVISOR_JEV_DEFAULTS = {
   advisorJevClassifier: "radius/jev",
   advisorJevFilterEnabled: true,
@@ -314,7 +326,10 @@ async function scrubUlanziHooks() {
 const AGENT_PATCHES = [
   { command: "claude", patch: [patchClaude] },
   { command: "codex", patch: [patchCodex] },
-  { command: "pi", patch: [patchPi, patchPiAdvisor, patchPiAdvisorJev, patchPiRecap] },
+  {
+    command: "pi",
+    patch: [patchPi, patchPiAdvisor, patchPiAdvisorEffort, patchPiAdvisorJev, patchPiRecap],
+  },
   { command: "opencode", patch: [patchOpencode, patchOpencodeCli] },
   { command: "omp", patch: [patchOmp] },
   { command: "agy", patch: [patchAgy] },
