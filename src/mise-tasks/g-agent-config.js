@@ -63,9 +63,8 @@ function isBlank(value) {
 }
 
 /**
- * Set Pi's thinking level, enable codemode by default, point the default model at the radius
- * provider, and give it a default model when none is configured. `force` replaces a configured
- * model and default tool list with the defaults.
+ * Enforce Pi's thinking level, default provider and default model, and enable codemode by default.
+ * `force` also replaces a configured default tool list.
  */
 async function patchPi({ force = false } = {}) {
   const path = join(home(), ".pi/agent/settings.json");
@@ -94,9 +93,9 @@ async function patchPi({ force = false } = {}) {
     settings.defaultProvider = PI_DEFAULT_PROVIDER;
     changed = true;
   }
-  if (force || isBlank(settings.defaultModel)) {
-    if (settings.defaultModel !== PI_DEFAULT_MODEL) changed = true;
+  if (settings.defaultModel !== PI_DEFAULT_MODEL) {
     settings.defaultModel = PI_DEFAULT_MODEL;
+    changed = true;
   }
   if (!changed) return;
 
@@ -211,14 +210,10 @@ async function patchAgy() {
 
 const OPENCODE_DEFAULT_MODEL = "github-copilot/auto";
 
-/** Give opencode a default model unless one is already configured; `force` replaces it. */
-async function patchOpencode({ force = false } = {}) {
+async function patchOpencode() {
   const path = join(home(), ".config/opencode/opencode.jsonc");
   const config = await readConfig(path, () => ({ $schema: "https://opencode.ai/config.json" }));
-
-  // An object model (`{providerID, model}`) is a set model too.
-  const hasModel = config.model != null && (typeof config.model !== "string" || !isBlank(config.model));
-  if ((!force && hasModel) || config.model === OPENCODE_DEFAULT_MODEL) return;
+  if (config.model === OPENCODE_DEFAULT_MODEL) return;
 
   config.model = OPENCODE_DEFAULT_MODEL;
   await mkdir(dirname(path), { recursive: true });
@@ -331,8 +326,8 @@ export function installedAgentPatches(which = (command) => Bun.which(command)) {
 }
 
 /**
- * Patches installed agents only, creating config files that do not exist yet. Where supported,
- * `force` overwrites configured values with the defaults instead of keeping them.
+ * Patches installed agents only, creating config files that do not exist yet. Default models and
+ * effort levels are always enforced; `force` also overwrites the settings that are otherwise kept.
  */
 export async function patchAgents(which = (command) => Bun.which(command), { force = false } = {}) {
   for (const { patch } of installedAgentPatches(which)) {

@@ -113,24 +113,21 @@ test("patchAgents patches opencode's cli.json and defaults its model to Copilot 
   });
 });
 
-test("patchAgents keeps a configured opencode model and fills in a blank one", async () => {
+test("patchAgents replaces any other opencode model with the default", async () => {
   const path = join(home, ".config/opencode/opencode.jsonc");
   await mkdir(dirname(path), { recursive: true });
 
-  for (const [model, expected] of [
-    ["anthropic/claude-sonnet-5-5", "anthropic/claude-sonnet-5-5"],
-    [
-      { providerID: "openai", model: "gpt-6.1-sol" },
-      { providerID: "openai", model: "gpt-6.1-sol" },
-    ],
-    ["", "github-copilot/auto"],
-    [undefined, "github-copilot/auto"],
+  for (const model of [
+    "anthropic/claude-sonnet-5-5",
+    { providerID: "openai", model: "gpt-6.1-sol" },
+    "",
+    undefined,
   ]) {
-    await Bun.write(path, JSON.stringify({ model }));
+    await Bun.write(path, JSON.stringify({ model, share: "disabled" }));
 
     await patchAgents(whichOf(["opencode"]));
 
-    expect(await Bun.file(path).json()).toEqual({ model: expected });
+    expect(await Bun.file(path).json()).toEqual({ model: "github-copilot/auto", share: "disabled" });
   }
 });
 
@@ -178,7 +175,7 @@ test("patchAgents switches agy's saved model to its medium effort variant", asyn
   }
 });
 
-test("patchAgents sets pi's default provider to radius and fills in a missing default model", async () => {
+test("patchAgents enforces pi's default provider and model", async () => {
   const path = join(home, ".pi/agent/settings.json");
   await mkdir(dirname(path), { recursive: true });
 
@@ -197,7 +194,7 @@ test("patchAgents sets pi's default provider to radius and fills in a missing de
       { defaultProvider: "radius", defaultModel: "deepseek-v4.1-flash-1214" },
     ],
     [{ defaultProvider: "alibaba-cn" }, { defaultProvider: "radius", defaultModel: "deepseek-v4.1-flash-1214" }],
-    [{ defaultModel: "qwen3.8-max" }, { defaultProvider: "radius", defaultModel: "qwen3.8-max" }],
+    [{ defaultModel: "qwen3.8-max" }, { defaultProvider: "radius", defaultModel: "deepseek-v4.1-flash-1214" }],
   ]) {
     await Bun.write(path, JSON.stringify(configured));
     await patchAgents(whichOf(["pi"]));
