@@ -95,7 +95,8 @@ function leaderModal:exited()
   leaderTimeout:stop()
 end
 
--- Option+Shift+Control+p: fuzzy-search gopass entries and copy the password.
+-- Option+Shift+Control+p: fuzzy-search gopass entries. Enter copies the password;
+-- Cmd+Enter also pastes it into the window that was focused before the picker.
 
 local GOPASS = "/opt/homebrew/bin/gopass"
 
@@ -218,16 +219,44 @@ end
 
 local passChoices = {}
 local passVisibleCount = 0
+local passTargetWindow = nil
+local passPasteRequested = false
+
+local PASTE_FOCUS_ATTEMPTS = 20
+local PASTE_FOCUS_DELAY = 0.05
+
+-- A gpg passphrase prompt can take focus, so only paste once the target has it back.
+local function pasteIntoWindow(window, entry, attempt)
+  if window and hs.window.focusedWindow() == window then
+    hs.eventtap.keyStroke({ "cmd" }, "v")
+    hs.alert.show("pasted: " .. entry, 1)
+    return
+  end
+  if not window or attempt >= PASTE_FOCUS_ATTEMPTS then
+    hs.alert.show("copied, could not refocus to paste: " .. entry, 2)
+    return
+  end
+  if attempt == 1 then
+    window:focus()
+  end
+  hs.timer.doAfter(PASTE_FOCUS_DELAY, function()
+    pasteIntoWindow(window, entry, attempt + 1)
+  end)
+end
 
 local passChooser = hs.chooser.new(function(choice)
+  local shouldPaste, target = passPasteRequested, passTargetWindow
+  passPasteRequested = false
   if not choice then
     return
   end
   runGopass({ "show", "-c", choice.text }, function(code, _, err)
-    if code == 0 then
-      hs.alert.show("copied: " .. choice.text, 1)
-    else
+    if code ~= 0 then
       alertGopassError(err)
+    elseif shouldPaste then
+      pasteIntoWindow(target, choice.text, 1)
+    else
+      hs.alert.show("copied: " .. choice.text, 1)
     end
   end)
 end)
@@ -246,15 +275,24 @@ passChooser:queryChangedCallback(showPassMatches)
 
 local KEY_UP = hs.keycodes.map.up
 local KEY_DOWN = hs.keycodes.map.down
+local KEY_RETURN = hs.keycodes.map["return"]
+local KEY_PAD_ENTER = hs.keycodes.map.padenter
 
 -- The query field otherwise treats Up/Down as start/end of line once it has text.
-local function navigatePassChooser(event)
+local function handlePassChooserKey(event)
   if not passChooser:isVisible() then
     return false
   end
   local keyCode = event:getKeyCode()
-  local step = (keyCode == KEY_UP and -1) or (keyCode == KEY_DOWN and 1)
   local flags = event:getFlags()
+  if (keyCode == KEY_RETURN or keyCode == KEY_PAD_ENTER) and flags:containExactly({ "cmd" }) then
+    if passVisibleCount > 0 then
+      passPasteRequested = true
+      passChooser:select()
+    end
+    return true
+  end
+  local step = (keyCode == KEY_UP and -1) or (keyCode == KEY_DOWN and 1)
   if not step or flags.cmd or flags.alt or flags.ctrl or flags.shift then
     return false
   end
@@ -266,6 +304,9 @@ local function navigatePassChooser(event)
 end
 
 local function gopassPicker()
+  if not passChooser:isVisible() then
+    passTargetWindow = hs.window.focusedWindow()
+  end
   runGopass({ "ls", "--flat" }, function(code, out, err)
     if code ~= 0 then
       alertGopassError(err)
@@ -367,7 +408,7 @@ local function handle(event)
       return true
     end
   end
-  if eventType == EVENT_TYPES.keyDown and navigatePassChooser(event) then
+  if eventType == EVENT_TYPES.keyDown and handlePassChooserKey(event) then
     return true
   end
   return markModifierUse()
