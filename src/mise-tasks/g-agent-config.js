@@ -18,6 +18,28 @@ async function readConfig(path, makeDefault) {
   return (await exists(path)) ? await readJsoncObject(path) : makeDefault();
 }
 
+const DEFAULT_EFFORT = "medium";
+
+/**
+ * Claude Code ignores a user-level `effortLevel` for Opus 5.5 and newer, which default to medium
+ * unless `modelSettings` holds a saved level, so saved levels are reset along with the global one.
+ */
+async function patchClaude() {
+  const path = join(home(), ".claude/settings.json");
+  const settings = await readConfig(path, () => ({}));
+
+  const saved = Object.values(settings.modelSettings ?? {}).filter(
+    (model) => model?.effortLevel !== undefined,
+  );
+  const outdated = [settings, ...saved].filter(({ effortLevel }) => effortLevel !== DEFAULT_EFFORT);
+  if (outdated.length === 0) return;
+
+  for (const target of outdated) target.effortLevel = DEFAULT_EFFORT;
+  await mkdir(dirname(path), { recursive: true });
+  await Bun.write(path, `${JSON.stringify(settings, null, 2)}\n`);
+  console.log(`Updated ${path}`);
+}
+
 async function patchCodex() {
   const path = join(home(), ".codex/config.toml");
   const text = (await exists(path)) ? await Bun.file(path).text() : "";
@@ -41,7 +63,7 @@ function isBlank(value) {
 }
 
 /**
- * Raise Pi's thinking level, enable codemode by default, point the default model at the radius
+ * Set Pi's thinking level, enable codemode by default, point the default model at the radius
  * provider, and give it a default model when none is configured. `force` replaces a configured
  * model and default tool list with the defaults.
  */
@@ -50,8 +72,8 @@ async function patchPi({ force = false } = {}) {
   const settings = await readConfig(path, () => ({}));
 
   let changed = false;
-  if (settings.defaultThinkingLevel !== "high") {
-    settings.defaultThinkingLevel = "high";
+  if (settings.defaultThinkingLevel !== DEFAULT_EFFORT) {
+    settings.defaultThinkingLevel = DEFAULT_EFFORT;
     changed = true;
   }
   const defaultTools = Array.isArray(settings.defaultTools) ? settings.defaultTools : [];
@@ -160,6 +182,50 @@ async function patchPiRecap({ force = false } = {}) {
   console.log(`Updated ${path}`);
 }
 
+async function patchOmp() {
+  const settings = await $`omp config list --scope global --json`.json();
+  if (settings.defaultThinkingLevel?.value === DEFAULT_EFFORT) return;
+
+  await $`omp config set defaultThinkingLevel ${DEFAULT_EFFORT}`.quiet();
+  console.log("Updated omp defaultThinkingLevel");
+}
+
+/** Matches the effort in a model label, `Gemini Neon (High)`, or a model ID, `gemini-4-neon-high`. */
+const AGY_MODEL_EFFORT = /(?<=\()(?:low|medium|high|xhigh|max)(?=\)$)|(?<=-)(?:low|medium|high|xhigh|max)$/i;
+
+/** agy has no separate effort setting: the saved model name carries it. */
+async function patchAgy() {
+  const path = join(home(), ".gemini/antigravity-cli/settings.json");
+  const settings = await readJsoncObject(path);
+  if (isBlank(settings.model)) return;
+
+  const model = settings.model.replace(AGY_MODEL_EFFORT, (effort) =>
+    effort === effort.toLowerCase() ? "medium" : "Medium",
+  );
+  if (model === settings.model) return;
+
+  settings.model = model;
+  await Bun.write(path, `${JSON.stringify(settings, null, 2)}\n`);
+  console.log(`Updated ${path}`);
+}
+
+const OPENCODE_DEFAULT_MODEL = "github-copilot/auto";
+
+/** Give opencode a default model unless one is already configured; `force` replaces it. */
+async function patchOpencode({ force = false } = {}) {
+  const path = join(home(), ".config/opencode/opencode.jsonc");
+  const config = await readConfig(path, () => ({ $schema: "https://opencode.ai/config.json" }));
+
+  // An object model (`{providerID, model}`) is a set model too.
+  const hasModel = config.model != null && (typeof config.model !== "string" || !isBlank(config.model));
+  if ((!force && hasModel) || config.model === OPENCODE_DEFAULT_MODEL) return;
+
+  config.model = OPENCODE_DEFAULT_MODEL;
+  await mkdir(dirname(path), { recursive: true });
+  await Bun.write(path, `${JSON.stringify(config, null, 2)}\n`);
+  console.log(`Updated ${path}`);
+}
+
 /** CLI settings this task enforces; the TUI rewrites cli.json, so re-apply them on every run. */
 const OPENCODE_CLI = {
   theme: { name: "catppuccin", mode: "light" },
@@ -251,9 +317,12 @@ async function scrubUlanziHooks() {
 
 /** Config patchers grouped by the CLI that owns them. */
 const AGENT_PATCHES = [
+  { command: "claude", patch: [patchClaude] },
   { command: "codex", patch: [patchCodex] },
   { command: "pi", patch: [patchPi, patchPiAdvisor, patchPiAdvisorJev, patchPiRecap] },
-  { command: "opencode", patch: [patchOpencodeCli] },
+  { command: "opencode", patch: [patchOpencode, patchOpencodeCli] },
+  { command: "omp", patch: [patchOmp] },
+  { command: "agy", patch: [patchAgy] },
 ];
 
 /** Patchers of the agents installed here; a CLI missing from PATH means the agent is unused. */

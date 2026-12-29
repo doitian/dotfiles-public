@@ -73,7 +73,7 @@ test("patchAgents creates missing configs of installed agents", async () => {
   const codex = Bun.TOML.parse(await Bun.file(join(home, ".codex/config.toml")).text());
   expect(codex.sandbox_workspace_write.writable_roots).toEqual([mbxCacheRoot()]);
   expect(await Bun.file(join(home, ".pi/agent/settings.json")).json()).toEqual({
-    defaultThinkingLevel: "high",
+    defaultThinkingLevel: "medium",
     defaultProvider: "radius",
     defaultModel: "deepseek-v4.1-flash-1214",
     defaultTools: ["+codemode"],
@@ -99,7 +99,7 @@ test("patchAgents skips agents whose CLI is absent", async () => {
   }
 });
 
-test("patchAgents patches opencode's cli.json without setting a model", async () => {
+test("patchAgents patches opencode's cli.json and defaults its model to Copilot auto", async () => {
   await patchAgents(whichOf(["opencode"]));
 
   expect(await Bun.file(join(home, ".config/opencode/cli.json")).json()).toMatchObject({
@@ -107,19 +107,74 @@ test("patchAgents patches opencode's cli.json without setting a model", async ()
     keybinds: { "prompt.editor": "ctrl+g" },
     tabs: { mode: "off" },
   });
-  expect(await exists(join(home, ".config/opencode/opencode.jsonc"))).toBe(false);
+  expect(await Bun.file(join(home, ".config/opencode/opencode.jsonc")).json()).toEqual({
+    $schema: "https://opencode.ai/config.json",
+    model: "github-copilot/auto",
+  });
 });
 
-test("patchAgents leaves opencode's model alone", async () => {
+test("patchAgents keeps a configured opencode model and fills in a blank one", async () => {
   const path = join(home, ".config/opencode/opencode.jsonc");
   await mkdir(dirname(path), { recursive: true });
 
-  for (const model of ["anthropic/claude-sonnet-5-5", { providerID: "openai", model: "gpt-6.1-sol" }, undefined]) {
+  for (const [model, expected] of [
+    ["anthropic/claude-sonnet-5-5", "anthropic/claude-sonnet-5-5"],
+    [
+      { providerID: "openai", model: "gpt-6.1-sol" },
+      { providerID: "openai", model: "gpt-6.1-sol" },
+    ],
+    ["", "github-copilot/auto"],
+    [undefined, "github-copilot/auto"],
+  ]) {
     await Bun.write(path, JSON.stringify({ model }));
 
     await patchAgents(whichOf(["opencode"]));
 
-    expect(await Bun.file(path).json()).toEqual({ model });
+    expect(await Bun.file(path).json()).toEqual({ model: expected });
+  }
+});
+
+test("patchAgents resets claude's global and saved per-model effort to medium", async () => {
+  const path = join(home, ".claude/settings.json");
+  await mkdir(dirname(path), { recursive: true });
+  await Bun.write(
+    path,
+    JSON.stringify({
+      model: "claude-opus-5-6",
+      modelSettings: {
+        "claude-opus-5-6": { effortLevel: "high", autoCompactWindow: 200000 },
+        "claude-sonnet-5-5": { autoCompactWindow: 200000 },
+      },
+    }),
+  );
+
+  await patchAgents(whichOf(["claude"]));
+
+  expect(await Bun.file(path).json()).toEqual({
+    model: "claude-opus-5-6",
+    effortLevel: "medium",
+    modelSettings: {
+      "claude-opus-5-6": { effortLevel: "medium", autoCompactWindow: 200000 },
+      "claude-sonnet-5-5": { autoCompactWindow: 200000 },
+    },
+  });
+});
+
+test("patchAgents switches agy's saved model to its medium effort variant", async () => {
+  const path = join(home, ".gemini/antigravity-cli/settings.json");
+  await patchAgents(whichOf(["agy"]));
+  expect(await exists(path)).toBe(false);
+  await mkdir(dirname(path), { recursive: true });
+
+  for (const [model, expected] of [
+    ["Gemini Neon (High)", "Gemini Neon (Medium)"],
+    ["Gemini Helium (XHigh)", "Gemini Helium (Medium)"],
+    ["gemini-4-neon-xhigh", "gemini-4-neon-medium"],
+    ["Orchestrator (Neon)", "Orchestrator (Neon)"],
+  ]) {
+    await Bun.write(path, JSON.stringify({ colorScheme: "x", model }));
+    await patchAgents(whichOf(["agy"]));
+    expect(await Bun.file(path).json()).toEqual({ colorScheme: "x", model: expected });
   }
 });
 
@@ -130,7 +185,7 @@ test("patchAgents sets pi's default provider to radius and fills in a missing de
   await Bun.write(path, JSON.stringify({ defaultProvider: "", defaultModel: "" }));
   await patchAgents(whichOf(["pi"]));
   expect(await Bun.file(path).json()).toEqual({
-    defaultThinkingLevel: "high",
+    defaultThinkingLevel: "medium",
     defaultProvider: "radius",
     defaultModel: "deepseek-v4.1-flash-1214",
     defaultTools: ["+codemode"],
@@ -148,7 +203,7 @@ test("patchAgents sets pi's default provider to radius and fills in a missing de
     await patchAgents(whichOf(["pi"]));
     expect(await Bun.file(path).json()).toEqual({
       ...expected,
-      defaultThinkingLevel: "high",
+      defaultThinkingLevel: "medium",
       defaultTools: ["+codemode"],
     });
   }
@@ -161,7 +216,7 @@ test("patchAgents adds codemode to pi's default tools without dropping the other
   await Bun.write(path, JSON.stringify({ defaultTools: ["+grep", "-write"] }));
   await patchAgents(whichOf(["pi"]));
   expect(await Bun.file(path).json()).toEqual({
-    defaultThinkingLevel: "high",
+    defaultThinkingLevel: "medium",
     defaultProvider: "radius",
     defaultModel: "deepseek-v4.1-flash-1214",
     defaultTools: ["+grep", "-write", "+codemode"],
@@ -315,7 +370,7 @@ test("patchAgents keeps existing settings and is idempotent", async () => {
   await patchAgents(which);
   const settings = Bun.file(join(home, ".pi/agent/settings.json"));
   const kept = {
-    defaultThinkingLevel: "high",
+    defaultThinkingLevel: "medium",
     defaultProvider: "radius",
     defaultModel: "deepseek-v4.1-flash-1214",
     defaultTools: ["+codemode"],
@@ -361,7 +416,7 @@ test("patchAgents --force overwrites configured values with the defaults", async
     expect(log).toHaveBeenCalled();
 
     expect(await Bun.file(piSettings).json()).toEqual({
-      defaultThinkingLevel: "high",
+      defaultThinkingLevel: "medium",
       defaultProvider: "radius",
       defaultModel: "deepseek-v4.1-flash-1214",
       defaultTools: ["+codemode"],
@@ -371,7 +426,7 @@ test("patchAgents --force overwrites configured values with the defaults", async
       ...JEV_SETTINGS,
     });
     expect(await Bun.file(recapPath).json()).toEqual({ model: "radius/deepseek-v4.1-flash-1214" });
-    expect(await Bun.file(opencodePath).json()).toEqual({ model: "openai/gpt-5" });
+    expect(await Bun.file(opencodePath).json()).toEqual({ model: "github-copilot/auto" });
 
     const settled = await Promise.all(
       [piSettings, advisorPath, recapPath, opencodePath].map((path) => Bun.file(path).text()),
