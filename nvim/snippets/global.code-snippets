@@ -5,5 +5,12 @@
       "${CURRENT_YEAR}${CURRENT_MONTH}${CURRENT_DATE}${CURRENT_HOUR}${CURRENT_MINUTE}"
     ],
     "description": "Use timestamp as prefix for zettelkasten note"
+  },
+  "Dotfiles Public Path": {
+    "prefix": "dotpub",
+    "body": [
+      "~/.dotfiles/repos/public/"
+    ],
+    "description": "Path to public dotfiles repository"
   }
 }
