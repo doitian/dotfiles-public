@@ -3,7 +3,13 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { listTabstops, parseBody, renderNodes, snippetVariables } from "../src/lib/snippets.js";
+import {
+  evaluateVimExpression,
+  listTabstops,
+  parseBody,
+  renderNodes,
+  snippetVariables,
+} from "../src/lib/snippets.js";
 import { removeDir } from "./helpers/remove-dir.js";
 
 const script = fileURLToPath(new URL("../src/snippets.js", import.meta.url));
@@ -124,5 +130,77 @@ describe("snippets CLI", () => {
     expect(result.code).toBe(code);
     expect(result.stderr).toContain(message);
     expect(result.stdout).toBe("");
+  });
+});
+
+describe("noreabbrev snippets", () => {
+  let home;
+
+  async function run(...args) {
+    const child = Bun.spawn([process.execPath, script, ...args], {
+      env: { ...process.env, HOME: home, USERPROFILE: home, BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0" },
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const [stdout, stderr, code] = await Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+      child.exited,
+    ]);
+    return { stdout, stderr, code };
+  }
+
+  beforeAll(async () => {
+    home = await mkdtemp(join(tmpdir(), "snippets-abbrev-"));
+    await Bun.write(join(home, ".dotfiles/repos/public/nvim/snippets/global.code-snippets"), "{}");
+    await Bun.write(join(home, ".dotfiles/repos/public/nvim/plugin/iy-public-init.vim"), [
+      "noreabbrev eefile <C-R>=expand('%')<CR>",
+      "noreabbrev ddate <C-R>=strftime('%Y-%m-%d')<CR>",
+      "noreabbrev dddate <C-R>=substitute(strftime('%b %d, %Y'), ' 0', ' ', '')<CR>",
+      "noreabbrev vvah ➤",
+      'cnoreabbrev <expr> e/ <SID>ExpandAlias(":", "e/", "e")',
+      "",
+    ].join("\n"));
+  });
+
+  afterAll(() => removeDir(home));
+
+  test("evaluates allowed strftime and substitute expressions", () => {
+    const date = new Date(2026, 0, 2, 3, 4, 5);
+    expect(evaluateVimExpression("strftime('%Y-%m-%d')", date)).toBe("2026-01-02");
+    expect(evaluateVimExpression("substitute(strftime('%b %d, %Y'), ' 0', ' ', '')", date)).toBe("Jan 2, 2026");
+  });
+
+  test("lists only simple or allowed scripted abbreviations in text and JSON", async () => {
+    const json = await run("list", "--json");
+    expect(json.code).toBe(0);
+    const items = JSON.parse(json.stdout);
+    expect(items.map(({ name, body }) => [name, body])).toEqual([
+      ["ddate", expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/)],
+      ["dddate", expect.stringMatching(/^[A-Z][a-z]{2} \d{1,2}, \d{4}$/)],
+      ["vvah", "➤"],
+    ]);
+    const text = await run("list");
+    expect(text.stdout).toContain("vvah");
+    expect(text.stdout).not.toContain("eefile");
+  });
+
+  test("caches by source hash and purges the cache", async () => {
+    const cacheDir = join(home, ".local/state/snippets");
+    expect(await Bun.file(join(cacheDir, "cache.json")).exists()).toBe(true);
+    await Bun.write(join(home, ".dotfiles/repos/public/nvim/snippets/global.code-snippets"), JSON.stringify({
+      Added: { prefix: "added", body: "from json" },
+    }));
+    let updated = JSON.parse((await run("list", "--json")).stdout);
+    expect(updated.find(({ name }) => name === "Added")?.body).toBe("from json");
+    await Bun.write(join(home, ".dotfiles/repos/public/nvim/plugin/iy-public-init.vim"), "noreabbrev yy yes\n");
+    updated = JSON.parse((await run("list", "--json")).stdout);
+    expect(updated.filter(({ source }) => source === "public").map(({ name, body }) => [name, body])).toEqual([
+      ["Added", "from json"],
+      ["yy", "yes"],
+    ]);
+    expect((await run("purge-cache")).code).toBe(0);
+    expect(await Bun.file(join(cacheDir, "cache.json")).exists()).toBe(false);
   });
 });

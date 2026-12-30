@@ -12,6 +12,7 @@ import {
   loadSnippets,
   loadVariables,
   parseBody,
+  purgeAbbreviationCache,
   renderNodes,
   snippetDirs,
   snippetVariables,
@@ -21,6 +22,7 @@ const USAGE = `Usage:
   snippets [search [query...]]          Pick a snippet with fzf, fill its tabstops, print it
   snippets list [--json]                List snippets
   snippets print [-i] <name> [value...] Print the snippet with this name or prefix
+  snippets purge-cache                  Purge the cached abbreviation list
 
 Values fill tabstops in order: $1, $2, ... and finally $0. Tabstops without a
 value use their placeholder or first choice; with -i, fzf asks for them instead.
@@ -119,6 +121,13 @@ async function main() {
   const [command = "search", ...args] = positionals;
   if (values.help) {
     console.log(USAGE);
+    return;
+  }
+
+  const purge = ["purge", "purge-cache", "clear-cache"].includes(command) ||
+    (command === "cache" && args[0] === "purge");
+  if (purge) {
+    await purgeAbbreviationCache();
     return;
   }
 
