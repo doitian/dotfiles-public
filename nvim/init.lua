@@ -14,6 +14,10 @@ vim.api.nvim_create_user_command("TermHl", function()
   vim.keymap.set("n", "q", "<Cmd>q<CR>", { buffer = true })
 end, { desc = "Highlights ANSI termcodes in curbuf" })
 
+if vim.env.HC_TERMINAL_ID and vim.tbl_contains(vim.v.argv, "--embed") then
+  require("config.herdr")
+end
+
 -- no 24-bit colors
 local lazy = vim.env.LAZY
   or vim.tbl_contains({ "truecolor", "24bit" }, vim.env.COLORTERM)
