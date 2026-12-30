@@ -13,7 +13,8 @@ let editor;
 let nvim;
 
 beforeAll(async () => {
-  root = await mkdtemp(join(tmpdir(), "agent-local-rules-test-"));
+  // Windows runners have an 8.3 short name in the temp path; use the resolved one.
+  root = await realpath(await mkdtemp(join(tmpdir(), "agent-local-rules-test-")));
   const editorSource = join(root, "editor.js");
   await writeFile(
     editorSource,
@@ -72,7 +73,7 @@ test("copies CLAUDE.local.md to each agent's local rule file after saving", asyn
     expect(await readFile(join(project, target), "utf8")).toBe(content);
   }
   const args = JSON.parse(await readFile(join(root, "editor.log"), "utf8"));
-  expect(args.at(-1)).toBe(join(await realpath(project), SOURCE));
+  expect(args.at(-1)).toBe(join(project, SOURCE));
 });
 
 test("does not copy when the editor exits with an error", async () => {
