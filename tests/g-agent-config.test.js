@@ -49,6 +49,9 @@ const JEV_SETTINGS = {
   advisorJevTurnGateEveryTurns: 7,
 };
 
+/** Everything the patcher adds to an advisor.json that only sets the advisor. */
+const ADVISOR_SETTINGS = { advisorEffort: "medium", ...JEV_SETTINGS };
+
 /** Resolves only `commands`; the returned paths are never executed. */
 function whichOf(commands) {
   const installed = new Set(commands);
@@ -80,7 +83,7 @@ test("patchAgents creates missing configs of installed agents", async () => {
   });
   expect(await Bun.file(join(home, ".pi/agent/advisor.json")).json()).toEqual({
     advisor: "radius/gpt-6.2-sol",
-    ...JEV_SETTINGS,
+    ...ADVISOR_SETTINGS,
   });
 });
 
@@ -228,7 +231,7 @@ test("patchAgents gives pi the Anthropic advisor when an Anthropic credential is
   await patchAgents(whichOf(["pi"]));
   expect(await Bun.file(path).json()).toEqual({
     advisor: "anthropic/claude-fable-5-2",
-    ...JEV_SETTINGS,
+    ...ADVISOR_SETTINGS,
   });
 
   await rm(path);
@@ -237,7 +240,7 @@ test("patchAgents gives pi the Anthropic advisor when an Anthropic credential is
   await patchAgents(whichOf(["pi"]));
   expect(await Bun.file(path).json()).toEqual({
     advisor: "anthropic/claude-fable-5-2",
-    ...JEV_SETTINGS,
+    ...ADVISOR_SETTINGS,
   });
 });
 
@@ -250,7 +253,7 @@ test("patchAgents reads a stored Anthropic login from pi's auth.json", async () 
   await patchAgents(whichOf(["pi"]));
   expect(await Bun.file(advisorPath).json()).toEqual({
     advisor: "radius/gpt-6.2-sol",
-    ...JEV_SETTINGS,
+    ...ADVISOR_SETTINGS,
   });
 
   await Bun.write(
@@ -261,7 +264,7 @@ test("patchAgents reads a stored Anthropic login from pi's auth.json", async () 
   await patchAgents(whichOf(["pi"]));
   expect(await Bun.file(advisorPath).json()).toEqual({
     advisor: "anthropic/claude-fable-5-2",
-    ...JEV_SETTINGS,
+    ...ADVISOR_SETTINGS,
   });
 });
 
@@ -271,15 +274,19 @@ test("patchAgents fills in Jev settings only when none of them exist", async () 
 
   await Bun.write(path, JSON.stringify({ advisor: "openai/gpt-5" }));
   await patchAgents(whichOf(["pi"]));
-  expect(await Bun.file(path).json()).toEqual({ advisor: "openai/gpt-5", ...JEV_SETTINGS });
+  expect(await Bun.file(path).json()).toEqual({ advisor: "openai/gpt-5", ...ADVISOR_SETTINGS });
 
-  const { advisorJevClassifier: _omitted, ...partial } = JEV_SETTINGS;
+  const { advisorJevClassifier: _omitted, ...partial } = ADVISOR_SETTINGS;
   await Bun.write(path, JSON.stringify({ advisor: "openai/gpt-5", ...partial }));
   const before = await Bun.file(path).text();
   await patchAgents(whichOf(["pi"]));
   expect(await Bun.file(path).text()).toEqual(before);
 
-  const disabled = { advisor: "openai/gpt-5", advisorJevFilterEnabled: false };
+  const disabled = {
+    advisor: "openai/gpt-5",
+    advisorEffort: "medium",
+    advisorJevFilterEnabled: false,
+  };
   await Bun.write(path, JSON.stringify(disabled));
   await patchAgents(whichOf(["pi"]));
   expect(await Bun.file(path).json()).toEqual(disabled);
@@ -294,12 +301,12 @@ test("patchAgents fills in a missing advisor without touching a configured one",
   expect(await Bun.file(path).json()).toEqual({
     advisorActivation: "session",
     advisor: "radius/gpt-6.2-sol",
-    ...JEV_SETTINGS,
+    ...ADVISOR_SETTINGS,
   });
 
   await Bun.write(
     path,
-    JSON.stringify({ advisor: "openai/gpt-5", advisorActivation: "session", ...JEV_SETTINGS }),
+    JSON.stringify({ advisor: "openai/gpt-5", advisorActivation: "session", ...ADVISOR_SETTINGS }),
   );
   const before = await Bun.file(path).text();
   await patchAgents(whichOf(["pi"]));
@@ -318,7 +325,7 @@ test("patchAgents swaps an unusable Anthropic advisor for Radius", async () => {
   expect(await Bun.file(path).json()).toEqual({
     advisor: "radius/gpt-6.2-sol",
     advisorActivation: "session",
-    ...JEV_SETTINGS,
+    ...ADVISOR_SETTINGS,
   });
 
   const written = await Bun.file(path).text();
@@ -420,7 +427,7 @@ test("patchAgents --force overwrites configured values with the defaults", async
     });
     expect(await Bun.file(advisorPath).json()).toEqual({
       advisor: "radius/gpt-6.2-sol",
-      ...JEV_SETTINGS,
+      ...ADVISOR_SETTINGS,
     });
     expect(await Bun.file(recapPath).json()).toEqual({ model: "radius/deepseek-v4.1-flash-1214" });
     expect(await Bun.file(opencodePath).json()).toEqual({ model: "github-copilot/auto" });
