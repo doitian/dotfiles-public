@@ -57,7 +57,14 @@ describe("snippets CLI", () => {
 
   async function run(...args) {
     const child = Bun.spawn([process.execPath, script, ...args], {
-      env: { ...process.env, HOME: home, USERPROFILE: home, BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0" },
+      env: {
+        ...process.env,
+        HOME: home,
+        USERPROFILE: home,
+        XDG_STATE_HOME: join(home, "state"),
+        LOCALAPPDATA: join(home, "state"),
+        BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0",
+      },
       stdin: "ignore",
       stdout: "pipe",
       stderr: "pipe",
@@ -138,7 +145,14 @@ describe("noreabbrev snippets", () => {
 
   async function run(...args) {
     const child = Bun.spawn([process.execPath, script, ...args], {
-      env: { ...process.env, HOME: home, USERPROFILE: home, BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0" },
+      env: {
+        ...process.env,
+        HOME: home,
+        USERPROFILE: home,
+        XDG_STATE_HOME: join(home, "state"),
+        LOCALAPPDATA: join(home, "state"),
+        BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0",
+      },
       stdin: "ignore",
       stdout: "pipe",
       stderr: "pipe",
@@ -187,7 +201,7 @@ describe("noreabbrev snippets", () => {
   });
 
   test("caches by source hash and purges the cache", async () => {
-    const cacheDir = join(home, ".local/state/snippets");
+    const cacheDir = join(home, "state/snippets");
     expect(await Bun.file(join(cacheDir, "cache.json")).exists()).toBe(true);
     await Bun.write(join(home, ".dotfiles/repos/public/nvim/snippets/global.code-snippets"), JSON.stringify({
       Added: { prefix: "added", body: "from json" },
