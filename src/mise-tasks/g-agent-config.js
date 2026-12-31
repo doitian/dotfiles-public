@@ -136,6 +136,7 @@ async function patchPi({ force = false } = {}) {
 
 const PI_ADVISOR_MODEL = "anthropic/claude-fable-5-2";
 const PI_ADVISOR_FALLBACK_MODEL = "radius/gpt-6.2-sol";
+const PI_ADVISOR_EFFORT = "high";
 const ANTHROPIC_ENV_VARS = ["ANTHROPIC_API_KEY", "ANTHROPIC_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN"];
 
 /** Pi can use Anthropic when a credential is stored in auth.json or supplied by the environment. */
@@ -165,22 +166,24 @@ async function patchPiAdvisor({ force = false } = {}) {
   console.log(`Updated ${path}`);
 }
 
-/** Enforce the advisor's thinking effort the same way as Pi's session thinking level. */
+/** Enforce the advisor's thinking effort independently of Pi's session thinking level. */
 async function patchPiAdvisorEffort() {
   const path = join(home(), ".pi/agent/advisor.json");
   const config = await readConfig(path, () => ({}));
-  if (config.advisorEffort === DEFAULT_EFFORT) return;
+  if (config.advisorEffort === PI_ADVISOR_EFFORT) return;
 
-  config.advisorEffort = DEFAULT_EFFORT;
+  config.advisorEffort = PI_ADVISOR_EFFORT;
   await mkdir(dirname(path), { recursive: true });
   await Bun.write(path, `${JSON.stringify(config, null, 2)}\n`);
   console.log(`Updated ${path}`);
 }
 
+const ADVISOR_REVIEW_INTERVAL = 7;
+
 const PI_ADVISOR_JEV_DEFAULTS = {
   advisorJevClassifier: "radius/jev",
   advisorJevFilterEnabled: true,
-  advisorJevTurnGateEveryTurns: 7,
+  advisorJevTurnGateEveryTurns: ADVISOR_REVIEW_INTERVAL,
 };
 
 /**
@@ -229,11 +232,14 @@ const OMP_DEFAULTS = {
   "theme.light": "light-catppuccin",
   "update.auto": false,
   "composer.shape": "band",
+  "advisor.reviewMode": "turn",
+  "advisor.reviewInterval": ADVISOR_REVIEW_INTERVAL,
 };
 
 const OMP_MODEL_ROLES = {
   default: "openai-codex/gpt-6.2-sol",
   slow: "anthropic/claude-fable-5-2",
+  advisor: "anthropic/claude-fable-5-2:high",
 };
 
 async function patchOmp() {

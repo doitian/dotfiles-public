@@ -47,7 +47,7 @@ afterEach(async () => {
   await rm(home, { recursive: true, force: true });
 });
 
-const ADVISOR_EFFORT = { advisorEffort: "medium" };
+const ADVISOR_EFFORT = { advisorEffort: "high" };
 
 /** Jev settings the patcher adds when advisor.json has none of them. */
 const JEV_SETTINGS = {
@@ -189,6 +189,7 @@ if (action === "config" && sub === "list") {
   process.stdout.write(JSON.stringify(out));
 } else if (action === "config" && sub === "set") {
   if (value === "true" || value === "false") state[key] = value === "true";
+  else if (/^\\d+$/.test(value)) state[key] = Number(value);
   else if (value.startsWith("{")) state[key] = JSON.parse(value);
   else state[key] = value;
   writeFileSync(statePath, JSON.stringify(state));
@@ -223,10 +224,13 @@ test("patchAgents enforces omp defaults and merges modelRoles", async () => {
       "theme.light": "light-catppuccin",
       "update.auto": false,
       "composer.shape": "band",
+      "advisor.reviewMode": "turn",
+      "advisor.reviewInterval": 7,
       modelRoles: {
         smol: "radius/deepseek-v4.1-flash-1214",
         default: "openai-codex/gpt-6.2-sol",
         slow: "anthropic/claude-fable-5-2",
+        advisor: "anthropic/claude-fable-5-2:high",
       },
     });
 
@@ -256,9 +260,9 @@ test("formatAgentSummary prints model, effort, modelRoles, and advisor settings"
       "Agent settings:",
       "  claude: model=claude-opus-5-6, effort=medium, advisor=fable",
       "  codex: model=gpt-6.2-sol, effort=medium",
-      "  pi: model=radius/deepseek-v4.1-flash-1214, effort=medium, advisor=radius/gpt-6.2-sol (effort=medium)",
+      "  pi: model=radius/deepseek-v4.1-flash-1214, effort=medium, advisor=radius/gpt-6.2-sol (effort=high)",
       "  opencode: model=github-copilot/auto",
-      "  omp: effort=medium, modelRoles={default=openai-codex/gpt-6.2-sol, slow=anthropic/claude-fable-5-2}",
+      "  omp: effort=medium, modelRoles={default=openai-codex/gpt-6.2-sol, slow=anthropic/claude-fable-5-2, advisor=anthropic/claude-fable-5-2:high}",
       "  agy: model=Gemini Neon (Medium)",
     ].join("\n"),
   );
@@ -425,11 +429,11 @@ test("patchAgents reads a stored Anthropic login from pi's auth.json", async () 
   });
 });
 
-test("patchAgents enforces pi advisor effort to medium", async () => {
+test("patchAgents enforces pi advisor effort to high", async () => {
   const path = join(home, ".pi/agent/advisor.json");
   await mkdir(dirname(path), { recursive: true });
 
-  await Bun.write(path, JSON.stringify({ advisor: "openai/gpt-5", advisorEffort: "xhigh" }));
+  await Bun.write(path, JSON.stringify({ advisor: "openai/gpt-5", advisorEffort: "medium" }));
   await patchAgents(whichOf(["pi"]));
   expect(await Bun.file(path).json()).toEqual({
     advisor: "openai/gpt-5",
