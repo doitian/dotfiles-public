@@ -19,6 +19,11 @@ async function readConfig(path, makeDefault) {
 }
 
 const DEFAULT_EFFORT = "medium";
+const CLAUDE_DEFAULTS = {
+  theme: "auto",
+  skipDangerousModePermissionPrompt: true,
+  advisorModel: "fable",
+};
 
 /**
  * Claude Code ignores a user-level `effortLevel` for Opus 5.5 and newer, which default to medium
@@ -32,24 +37,49 @@ async function patchClaude() {
     (model) => model?.effortLevel !== undefined,
   );
   const outdated = [settings, ...saved].filter(({ effortLevel }) => effortLevel !== DEFAULT_EFFORT);
-  if (outdated.length === 0) return;
 
-  for (const target of outdated) target.effortLevel = DEFAULT_EFFORT;
+  let changed = false;
+  for (const target of outdated) {
+    target.effortLevel = DEFAULT_EFFORT;
+    changed = true;
+  }
+  for (const [key, value] of Object.entries(CLAUDE_DEFAULTS)) {
+    if (settings[key] === value) continue;
+    settings[key] = value;
+    changed = true;
+  }
+  if (!changed) return;
+
   await mkdir(dirname(path), { recursive: true });
   await Bun.write(path, `${JSON.stringify(settings, null, 2)}\n`);
   console.log(`Updated ${path}`);
 }
 
+const CODEX_DEFAULT_MODEL = "gpt-6.2-sol";
+
 async function patchCodex() {
   const path = join(home(), ".codex/config.toml");
   const text = (await exists(path)) ? await Bun.file(path).text() : "";
   const config = text.trim() === "" ? {} : Bun.TOML.parse(text);
+
+  let changed = false;
+  if (config.model !== CODEX_DEFAULT_MODEL) {
+    config.model = CODEX_DEFAULT_MODEL;
+    changed = true;
+  }
+  if (config.model_reasoning_effort !== DEFAULT_EFFORT) {
+    config.model_reasoning_effort = DEFAULT_EFFORT;
+    changed = true;
+  }
   const sandbox = (config.sandbox_workspace_write ??= {});
   const roots = (sandbox.writable_roots ??= []);
   const root = mbxCacheRoot();
-  if (roots.includes(root)) return;
+  if (!roots.includes(root)) {
+    roots.push(root);
+    changed = true;
+  }
+  if (!changed) return;
 
-  roots.push(root);
   await mkdir(dirname(path), { recursive: true });
   await Bun.write(path, Bun.TOML.stringify(config));
   console.log(`Updated ${path}`);
@@ -193,29 +223,60 @@ async function patchPiRecap({ force = false } = {}) {
   console.log(`Updated ${path}`);
 }
 
+const OMP_DEFAULTS = {
+  defaultThinkingLevel: DEFAULT_EFFORT,
+  symbolPreset: "nerd",
+  "theme.light": "light-catppuccin",
+  "update.auto": false,
+  "composer.shape": "band",
+};
+
+const OMP_MODEL_ROLES = {
+  default: "openai-codex/gpt-6.2-sol",
+  slow: "anthropic/claude-fable-5-2",
+};
+
 async function patchOmp() {
   const settings = await $`omp config list --scope global --json`.json();
-  if (settings.defaultThinkingLevel?.value === DEFAULT_EFFORT) return;
+  for (const [key, value] of Object.entries(OMP_DEFAULTS)) {
+    if (settings[key]?.value === value) continue;
+    await $`omp config set ${key} ${String(value)}`.quiet();
+    console.log(`Updated omp ${key}`);
+  }
 
-  await $`omp config set defaultThinkingLevel ${DEFAULT_EFFORT}`.quiet();
-  console.log("Updated omp defaultThinkingLevel");
+  const currentRoles =
+    settings.modelRoles?.value && typeof settings.modelRoles.value === "object"
+      ? settings.modelRoles.value
+      : {};
+  const rolesOutdated = Object.entries(OMP_MODEL_ROLES).some(
+    ([role, model]) => currentRoles[role] !== model,
+  );
+  if (rolesOutdated) {
+    const nextRoles = { ...currentRoles, ...OMP_MODEL_ROLES };
+    await $`omp config set modelRoles ${JSON.stringify(nextRoles)}`.quiet();
+    console.log("Updated omp modelRoles");
+  }
 }
 
 /** Matches the effort in a model label, `Gemini Neon (High)`, or a model ID, `gemini-4-neon-high`. */
 const AGY_MODEL_EFFORT = /(?<=\()(?:low|medium|high|xhigh|max)(?=\)$)|(?<=-)(?:low|medium|high|xhigh|max)$/i;
 
-/** agy has no separate effort setting: the saved model name carries it. */
-async function patchAgy() {
+/** Default agy's theme and model, and normalize effort on a saved model. */
+async function patchAgy({ force = false } = {}) {
   const path = join(home(), ".gemini/antigravity-cli/settings.json");
   const settings = await readJsoncObject(path);
-  if (isBlank(settings.model)) return;
+  const colorScheme = force || isBlank(settings.colorScheme) ? "Catppuccin Latte" : settings.colorScheme;
+  const model =
+    force || isBlank(settings.model)
+      ? "Gemini Neon (Medium)"
+      : settings.model.replace(AGY_MODEL_EFFORT, (effort) =>
+          effort === effort.toLowerCase() ? "medium" : "Medium",
+        );
+  if (colorScheme === settings.colorScheme && model === settings.model) return;
 
-  const model = settings.model.replace(AGY_MODEL_EFFORT, (effort) =>
-    effort === effort.toLowerCase() ? "medium" : "Medium",
-  );
-  if (model === settings.model) return;
-
+  settings.colorScheme = colorScheme;
   settings.model = model;
+  await mkdir(dirname(path), { recursive: true });
   await Bun.write(path, `${JSON.stringify(settings, null, 2)}\n`);
   console.log(`Updated ${path}`);
 }
@@ -322,17 +383,89 @@ async function scrubUlanziHooks() {
   await scrubHooksFile(join(home(), ".codex/hooks.json"));
 }
 
+async function summarizeClaude() {
+  const settings = await readJsoncObject(join(home(), ".claude/settings.json"));
+  const parts = [];
+  if (!isBlank(settings.model)) parts.push(`model=${settings.model}`);
+  if (!isBlank(settings.effortLevel)) parts.push(`effort=${settings.effortLevel}`);
+  if (!isBlank(settings.advisorModel)) parts.push(`advisor=${settings.advisorModel}`);
+  return parts;
+}
+
+async function summarizeCodex() {
+  const path = join(home(), ".codex/config.toml");
+  const text = (await exists(path)) ? await Bun.file(path).text() : "";
+  const config = text.trim() === "" ? {} : Bun.TOML.parse(text);
+  const parts = [];
+  if (!isBlank(config.model)) parts.push(`model=${config.model}`);
+  if (!isBlank(config.model_reasoning_effort)) {
+    parts.push(`effort=${config.model_reasoning_effort}`);
+  }
+  return parts;
+}
+
+async function summarizePi() {
+  const settings = await readJsoncObject(join(home(), ".pi/agent/settings.json"));
+  const advisor = await readJsoncObject(join(home(), ".pi/agent/advisor.json"));
+  const parts = [];
+  const model = [settings.defaultProvider, settings.defaultModel]
+    .filter((v) => !isBlank(v))
+    .join("/");
+  if (model) parts.push(`model=${model}`);
+  if (!isBlank(settings.defaultThinkingLevel)) {
+    parts.push(`effort=${settings.defaultThinkingLevel}`);
+  }
+  if (!isBlank(advisor.advisor)) {
+    const effort = !isBlank(advisor.advisorEffort) ? ` (effort=${advisor.advisorEffort})` : "";
+    parts.push(`advisor=${advisor.advisor}${effort}`);
+  }
+  return parts;
+}
+
+async function summarizeOpencode() {
+  const config = await readJsoncObject(join(home(), ".config/opencode/opencode.jsonc"));
+  const parts = [];
+  if (typeof config.model === "string" && !isBlank(config.model)) {
+    parts.push(`model=${config.model}`);
+  } else if (config.model != null && typeof config.model === "object") {
+    parts.push(`model=${JSON.stringify(config.model)}`);
+  }
+  return parts;
+}
+
+async function summarizeOmp() {
+  const settings = await $`omp config list --scope global --json`.json();
+  const parts = [];
+  if (!isBlank(settings.defaultThinkingLevel?.value)) {
+    parts.push(`effort=${settings.defaultThinkingLevel.value}`);
+  }
+  const roles = settings.modelRoles?.value;
+  if (roles && typeof roles === "object" && Object.keys(roles).length > 0) {
+    const formatted = Object.entries(roles)
+      .map(([role, model]) => `${role}=${model}`)
+      .join(", ");
+    parts.push(`modelRoles={${formatted}}`);
+  }
+  return parts;
+}
+
+async function summarizeAgy() {
+  const settings = await readJsoncObject(join(home(), ".gemini/antigravity-cli/settings.json"));
+  return !isBlank(settings.model) ? [`model=${settings.model}`] : [];
+}
+
 /** Config patchers grouped by the CLI that owns them. */
 const AGENT_PATCHES = [
-  { command: "claude", patch: [patchClaude] },
-  { command: "codex", patch: [patchCodex] },
+  { command: "claude", patch: [patchClaude], summarize: summarizeClaude },
+  { command: "codex", patch: [patchCodex], summarize: summarizeCodex },
   {
     command: "pi",
     patch: [patchPi, patchPiAdvisor, patchPiAdvisorEffort, patchPiAdvisorJev, patchPiRecap],
+    summarize: summarizePi,
   },
-  { command: "opencode", patch: [patchOpencode, patchOpencodeCli] },
-  { command: "omp", patch: [patchOmp] },
-  { command: "agy", patch: [patchAgy] },
+  { command: "opencode", patch: [patchOpencode, patchOpencodeCli], summarize: summarizeOpencode },
+  { command: "omp", patch: [patchOmp], summarize: summarizeOmp },
+  { command: "agy", patch: [patchAgy], summarize: summarizeAgy },
 ];
 
 /** Patchers of the agents installed here; a CLI missing from PATH means the agent is unused. */
@@ -341,8 +474,8 @@ export function installedAgentPatches(which = (command) => Bun.which(command)) {
 }
 
 /**
- * Patches installed agents only, creating config files that do not exist yet. Default models and
- * effort levels are always enforced; `force` also overwrites the settings that are otherwise kept.
+ * Patches installed agents only, creating config files that do not exist yet. Some defaults are
+ * enforced on every run; `force` also overwrites settings that otherwise keep configured values.
  */
 export async function patchAgents(which = (command) => Bun.which(command), { force = false } = {}) {
   for (const { patch } of installedAgentPatches(which)) {
@@ -350,9 +483,23 @@ export async function patchAgents(which = (command) => Bun.which(command), { for
   }
 }
 
+export async function formatAgentSummary(which = (command) => Bun.which(command)) {
+  const installed = installedAgentPatches(which);
+  if (installed.length === 0) return "";
+
+  const lines = ["Agent settings:"];
+  for (const { command, summarize } of installed) {
+    const parts = await summarize();
+    lines.push(`  ${command}: ${parts.length > 0 ? parts.join(", ") : "(unset)"}`);
+  }
+  return lines.join("\n");
+}
+
 async function main() {
   await patchAgents(undefined, { force: process.argv.includes("--force") });
   await scrubUlanziHooks();
+  const summary = await formatAgentSummary();
+  if (summary) console.log(summary);
 }
 
 if (import.meta.main || Bun.isStandaloneExecutable) {

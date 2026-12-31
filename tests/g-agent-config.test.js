@@ -1,15 +1,20 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { mkdtemp, mkdir, rm } from "node:fs/promises";
+import { chmod, mkdtemp, mkdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { exists } from "../src/lib/fs.js";
-import { installedAgentPatches, patchAgents } from "../src/mise-tasks/g-agent-config.js";
+import {
+  formatAgentSummary,
+  installedAgentPatches,
+  patchAgents,
+} from "../src/mise-tasks/g-agent-config.js";
 
 const ENV_KEYS = [
   "HOME",
   "USERPROFILE",
   "APPDATA",
   "LOCALAPPDATA",
+  "PATH",
   "NO_SECRET_ENV_VAR",
   "ANTHROPIC_API_KEY",
   "ANTHROPIC_OAUTH_TOKEN",
@@ -75,6 +80,8 @@ test("patchAgents creates missing configs of installed agents", async () => {
   await patchAgents(whichOf(["codex", "pi"]));
 
   const codex = Bun.TOML.parse(await Bun.file(join(home, ".codex/config.toml")).text());
+  expect(codex.model).toBe("gpt-6.2-sol");
+  expect(codex.model_reasoning_effort).toBe("medium");
   expect(codex.sandbox_workspace_write.writable_roots).toEqual([mbxCacheRoot()]);
   expect(await Bun.file(join(home, ".pi/agent/settings.json")).json()).toEqual({
     defaultThinkingLevel: "medium",
@@ -135,7 +142,7 @@ test("patchAgents replaces any other opencode model with the default", async () 
   }
 });
 
-test("patchAgents resets claude's global and saved per-model effort to medium", async () => {
+test("patchAgents resets claude's global and saved per-model effort and applies defaults", async () => {
   const path = join(home, ".claude/settings.json");
   await mkdir(dirname(path), { recursive: true });
   await Bun.write(
@@ -154,6 +161,9 @@ test("patchAgents resets claude's global and saved per-model effort to medium", 
   expect(await Bun.file(path).json()).toEqual({
     model: "claude-opus-5-6",
     effortLevel: "medium",
+    theme: "auto",
+    skipDangerousModePermissionPrompt: true,
+    advisorModel: "fable",
     modelSettings: {
       "claude-opus-5-6": { effortLevel: "medium", autoCompactWindow: 200000 },
       "claude-sonnet-5-5": { autoCompactWindow: 200000 },
@@ -161,10 +171,121 @@ test("patchAgents resets claude's global and saved per-model effort to medium", 
   });
 });
 
+async function installOmpStub(initialState) {
+  const binDir = join(home, "bin");
+  const statePath = join(home, "omp-config.json");
+  await mkdir(binDir, { recursive: true });
+  await Bun.write(statePath, JSON.stringify(initialState));
+
+  const stubJs = join(binDir, "omp-stub.js");
+  await Bun.write(
+    stubJs,
+    `import { readFileSync, writeFileSync } from "node:fs";
+const statePath = ${JSON.stringify(statePath)};
+const state = JSON.parse(readFileSync(statePath, "utf8"));
+const [, , action, sub, key, value] = process.argv;
+if (action === "config" && sub === "list") {
+  const out = Object.fromEntries(Object.entries(state).map(([k, v]) => [k, { value: v }]));
+  process.stdout.write(JSON.stringify(out));
+} else if (action === "config" && sub === "set") {
+  if (value === "true" || value === "false") state[key] = value === "true";
+  else if (value.startsWith("{")) state[key] = JSON.parse(value);
+  else state[key] = value;
+  writeFileSync(statePath, JSON.stringify(state));
+} else {
+  process.exit(1);
+}
+`,
+  );
+  if (process.platform === "win32") {
+    await Bun.write(join(binDir, "omp.cmd"), `@"${process.execPath}" "${stubJs}" %*\r\n`);
+  } else {
+    const ompBin = join(binDir, "omp");
+    await Bun.write(ompBin, `#!/bin/sh\nexec "${process.execPath}" "${stubJs}" "$@"\n`);
+    await chmod(ompBin, 0o755);
+  }
+  process.env.PATH = `${binDir}${delimiter}${process.env.PATH ?? ""}`;
+  return statePath;
+}
+
+test("patchAgents enforces omp defaults and merges modelRoles", async () => {
+  const statePath = await installOmpStub({
+    symbolPreset: "unicode",
+    modelRoles: { smol: "radius/deepseek-v4.1-flash-1214" },
+  });
+
+  const log = spyOn(console, "log").mockImplementation(() => {});
+  try {
+    await patchAgents(whichOf(["omp"]));
+    expect(await Bun.file(statePath).json()).toEqual({
+      defaultThinkingLevel: "medium",
+      symbolPreset: "nerd",
+      "theme.light": "light-catppuccin",
+      "update.auto": false,
+      "composer.shape": "band",
+      modelRoles: {
+        smol: "radius/deepseek-v4.1-flash-1214",
+        default: "openai-codex/gpt-6.2-sol",
+        slow: "anthropic/claude-fable-5-2",
+      },
+    });
+
+    log.mockClear();
+    await patchAgents(whichOf(["omp"]));
+    expect(log).not.toHaveBeenCalled();
+  } finally {
+    log.mockRestore();
+  }
+});
+
+test("formatAgentSummary prints model, effort, modelRoles, and advisor settings", async () => {
+  await installOmpStub({});
+  const agyPath = join(home, ".gemini/antigravity-cli/settings.json");
+  await mkdir(dirname(agyPath), { recursive: true });
+  await Bun.write(agyPath, JSON.stringify({ model: "Gemini Neon (High)" }));
+
+  const claudePath = join(home, ".claude/settings.json");
+  await mkdir(dirname(claudePath), { recursive: true });
+  await Bun.write(claudePath, JSON.stringify({ model: "claude-opus-5-6" }));
+
+  const which = whichOf(["claude", "codex", "pi", "opencode", "omp", "agy"]);
+  await patchAgents(which);
+
+  expect(await formatAgentSummary(which)).toBe(
+    [
+      "Agent settings:",
+      "  claude: model=claude-opus-5-6, effort=medium, advisor=fable",
+      "  codex: model=gpt-6.2-sol, effort=medium",
+      "  pi: model=radius/deepseek-v4.1-flash-1214, effort=medium, advisor=radius/gpt-6.2-sol (effort=medium)",
+      "  opencode: model=github-copilot/auto",
+      "  omp: effort=medium, modelRoles={default=openai-codex/gpt-6.2-sol, slow=anthropic/claude-fable-5-2}",
+      "  agy: model=Gemini Neon (Medium)",
+    ].join("\n"),
+  );
+});
+
+test("patchAgents creates agy's settings with theme and model defaults and is a no-op on rerun", async () => {
+  const path = join(home, ".gemini/antigravity-cli/settings.json");
+  const which = whichOf(["agy"]);
+  await patchAgents(which);
+  expect(await Bun.file(path).json()).toEqual({
+    colorScheme: "Catppuccin Latte",
+    model: "Gemini Neon (Medium)",
+  });
+
+  const before = await Bun.file(path).text();
+  const log = spyOn(console, "log").mockImplementation(() => {});
+  try {
+    await patchAgents(which);
+    expect(log).not.toHaveBeenCalled();
+    expect(await Bun.file(path).text()).toBe(before);
+  } finally {
+    log.mockRestore();
+  }
+});
+
 test("patchAgents switches agy's saved model to its medium effort variant", async () => {
   const path = join(home, ".gemini/antigravity-cli/settings.json");
-  await patchAgents(whichOf(["agy"]));
-  expect(await exists(path)).toBe(false);
   await mkdir(dirname(path), { recursive: true });
 
   for (const [model, expected] of [
@@ -177,6 +298,41 @@ test("patchAgents switches agy's saved model to its medium effort variant", asyn
     await patchAgents(whichOf(["agy"]));
     expect(await Bun.file(path).json()).toEqual({ colorScheme: "x", model: expected });
   }
+});
+
+test("patchAgents fills agy's defaults independently and --force leaves local access settings alone", async () => {
+  const path = join(home, ".gemini/antigravity-cli/settings.json");
+  const which = whichOf(["agy"]);
+  const local = {
+    allowNonWorkspaceAccess: true,
+    permissions: { allow: ["command(bun local-tool.js)"], v2Migrated: true },
+    trustedWorkspaces: [home],
+  };
+  await mkdir(dirname(path), { recursive: true });
+
+  await Bun.write(path, JSON.stringify({ ...local, model: "Gemini Helium (Medium)" }));
+  await patchAgents(which);
+  expect(await Bun.file(path).json()).toEqual({
+    ...local,
+    colorScheme: "Catppuccin Latte",
+    model: "Gemini Helium (Medium)",
+  });
+
+  await Bun.write(path, JSON.stringify({ ...local, colorScheme: "Dark", model: " " }));
+  await patchAgents(which);
+  expect(await Bun.file(path).json()).toEqual({
+    ...local,
+    colorScheme: "Dark",
+    model: "Gemini Neon (Medium)",
+  });
+
+  await Bun.write(path, JSON.stringify({ ...local, colorScheme: "Dark", model: "Gemini Helium (High)" }));
+  await patchAgents(which, { force: true });
+  expect(await Bun.file(path).json()).toEqual({
+    ...local,
+    colorScheme: "Catppuccin Latte",
+    model: "Gemini Neon (Medium)",
+  });
 });
 
 test("patchAgents enforces pi's default provider and model", async () => {
