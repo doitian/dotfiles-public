@@ -73,6 +73,13 @@
     ],
     "description": "Insert omp with an optional model and effort"
   },
+  "Agent ➤ AGY": {
+    "prefix": "ameagy",
+    "body": [
+      "agy${1| w/ gemini-4-neon, w/ gemini-4-neon:medium, w/ gemini-4-neon:high, w/ gemini-4-neon:xhigh, w/ gemini-4-carbon, w/ gemini-4-carbon:medium, w/ gemini-4-carbon:high, w/ gemini-4-carbon:xhigh|}$0"
+    ],
+    "description": "Insert agy with an optional model and effort"
+  },
   "Prompt ➤ Delegate Tasks via Slack List": {
     "body": [
       "Delegate the task via the Slack List \"Delegated tasks\". Read the description of the list first."
