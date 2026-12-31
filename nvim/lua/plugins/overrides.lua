@@ -465,6 +465,10 @@ return {
               is_proc = [[\<omp\>\%(\.exe\)\?\%(\s\|$\)]],
               url = "https://github.com/can1357/oh-my-pi",
             },
+            agy = {
+              cmd = { "agy" },
+              is_proc = [[\<agy\>\%(\.exe\)\?\%(\s\|$\)]],
+            },
           },
         },
       })
