@@ -1,5 +1,6 @@
+import { $ } from "bun";
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { chmod, mkdtemp, mkdir, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { exists } from "../src/lib/fs.js";
@@ -14,7 +15,6 @@ const ENV_KEYS = [
   "USERPROFILE",
   "APPDATA",
   "LOCALAPPDATA",
-  "PATH",
   "NO_SECRET_ENV_VAR",
   "ANTHROPIC_API_KEY",
   "ANTHROPIC_OAUTH_TOKEN",
@@ -40,6 +40,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  $.env();
   for (const [key, value] of Object.entries(savedEnv)) {
     if (value === undefined) delete process.env[key];
     else process.env[key] = value;
@@ -203,14 +204,18 @@ if (action === "config" && sub === "list") {
 }
 `,
   );
-  if (process.platform === "win32") {
-    await Bun.write(join(binDir, "omp.cmd"), `@"${process.execPath}" "${stubJs}" %*\r\n`);
-  } else {
-    const ompBin = join(binDir, "omp");
-    await Bun.write(ompBin, `#!/bin/sh\nexec "${process.execPath}" "${stubJs}" "$@"\n`);
-    await chmod(ompBin, 0o755);
-  }
-  process.env.PATH = `${binDir}${delimiter}${process.env.PATH ?? ""}`;
+  // On Windows, Bun's shell refuses to pass JSON to a .cmd shim, so compile the stub.
+  const ompBin = join(binDir, process.platform === "win32" ? "omp.exe" : "omp");
+  const build = await Bun.build({ entrypoints: [stubJs], compile: { outfile: ompBin } });
+  if (!build.success) throw new AggregateError(build.logs);
+
+  // On Windows, Bun's shell misses runtime changes to process.env.PATH, and in an
+  // explicit env it finds commands only through "PATH", not the native "Path".
+  const env = { ...process.env };
+  const pathKey = Object.keys(env).find((key) => key.toUpperCase() === "PATH") ?? "PATH";
+  const path = env[pathKey] ?? "";
+  delete env[pathKey];
+  $.env({ ...env, PATH: `${binDir}${delimiter}${path}` });
   return statePath;
 }
 
@@ -246,7 +251,7 @@ test("patchAgents enforces omp defaults and merges modelRoles", async () => {
   } finally {
     log.mockRestore();
   }
-});
+}, 30000);
 
 test("formatAgentSummary prints model, effort, modelRoles, and advisor settings", async () => {
   await installOmpStub({});
@@ -272,7 +277,7 @@ test("formatAgentSummary prints model, effort, modelRoles, and advisor settings"
       "  agy: model=Gemini Neon (Medium)",
     ].join("\n"),
   );
-});
+}, 30000);
 
 test("patchAgents creates agy's settings with theme and model defaults and is a no-op on rerun", async () => {
   const path = join(home, ".gemini/antigravity-cli/settings.json");
