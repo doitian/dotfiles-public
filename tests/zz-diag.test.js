@@ -13,7 +13,17 @@ test("diag", async () => {
   await Bun.write(join(dir, "stubcmd.cmd"), `@"${process.execPath}" "${js}" %*\r\n`);
   const built = await Bun.build({ entrypoints: [js], compile: { outfile: join(dir, "stubexe.exe") } });
   console.error("DIAG build", built.success, "keys", Object.keys(process.env).filter((k) => /^path$/i.test(k)));
+  const real = async (label) => {
+    for (const c of ["git", "bun", "mise"]) {
+      const r = await $`${c} --version`.quiet().nothrow();
+      console.error("DIAG real", label, c, "code", r.exitCode, r.stderr.toString().trim());
+    }
+  };
+  await real("untouched");
+  const child = Bun.spawn([process.execPath, "-e", 'const r = await Bun.$`git --version`.quiet().nothrow(); console.log("DIAG child git code", r.exitCode, r.stderr.toString().trim())'], { stdout: "inherit", stderr: "inherit" });
+  await child.exited;
   process.env.PATH = dir + delimiter + saved;
+  await real("mutated");
   const json = JSON.stringify({ a: "b c", d: "e/f:high" });
   const show = async (label) => {
     for (const c of ["stubcmd", "stubexe"]) {
