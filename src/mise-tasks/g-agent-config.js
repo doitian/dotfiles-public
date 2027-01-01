@@ -24,6 +24,7 @@ const CLAUDE_DEFAULTS = {
   skipDangerousModePermissionPrompt: true,
   advisorModel: "fable",
 };
+const CLAUDE_DISABLED_PLUGINS = ["cc-plugin-keep-awake@builtin"];
 
 /**
  * Claude Code ignores a user-level `effortLevel` for Opus 5.5 and newer, which default to medium
@@ -46,6 +47,15 @@ async function patchClaude() {
   for (const [key, value] of Object.entries(CLAUDE_DEFAULTS)) {
     if (settings[key] === value) continue;
     settings[key] = value;
+    changed = true;
+  }
+  const enabledPlugins =
+    settings.enabledPlugins && typeof settings.enabledPlugins === "object"
+      ? settings.enabledPlugins
+      : (settings.enabledPlugins = {});
+  for (const plugin of CLAUDE_DISABLED_PLUGINS) {
+    if (enabledPlugins[plugin] === false) continue;
+    enabledPlugins[plugin] = false;
     changed = true;
   }
   if (!changed) return;
@@ -234,6 +244,7 @@ const OMP_DEFAULTS = {
   "composer.shape": "band",
   "advisor.reviewMode": "turn",
   "advisor.reviewInterval": ADVISOR_REVIEW_INTERVAL,
+  "power.sleepPrevention": "off",
 };
 
 const OMP_MODEL_ROLES = {

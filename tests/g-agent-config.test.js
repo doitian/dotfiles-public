@@ -149,6 +149,7 @@ test("patchAgents resets claude's global and saved per-model effort and applies 
     path,
     JSON.stringify({
       model: "claude-opus-5-6",
+      enabledPlugins: { "composio@composio": true },
       modelSettings: {
         "claude-opus-5-6": { effortLevel: "high", autoCompactWindow: 200000 },
         "claude-sonnet-5-5": { autoCompactWindow: 200000 },
@@ -164,6 +165,10 @@ test("patchAgents resets claude's global and saved per-model effort and applies 
     theme: "auto",
     skipDangerousModePermissionPrompt: true,
     advisorModel: "fable",
+    enabledPlugins: {
+      "composio@composio": true,
+      "cc-plugin-keep-awake@builtin": false,
+    },
     modelSettings: {
       "claude-opus-5-6": { effortLevel: "medium", autoCompactWindow: 200000 },
       "claude-sonnet-5-5": { autoCompactWindow: 200000 },
@@ -226,6 +231,7 @@ test("patchAgents enforces omp defaults and merges modelRoles", async () => {
       "composer.shape": "band",
       "advisor.reviewMode": "turn",
       "advisor.reviewInterval": 7,
+      "power.sleepPrevention": "off",
       modelRoles: {
         smol: "radius/deepseek-v4.1-flash-1214",
         default: "openai-codex/gpt-6.2-sol",
