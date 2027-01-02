@@ -3,7 +3,7 @@ import { chmod, mkdtemp, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createUsageReader, formatTable, linuxInstances, macListenPorts, macPluginPids, readInstances } from "../src/aiusage.js";
+import { createUsageReader, formatTable, niriInstances, readInstances } from "../src/aiusage.js";
 import { removeDir } from "./helpers/remove-dir.js";
 
 const cleanups = [];
@@ -181,33 +181,6 @@ test.skipIf(process.platform !== "win32")("Windows CLI refreshes at launch with 
   }
 });
 
-test("macOS discovery parses ps and lsof output", () => {
-  const ps = [
-    "  501 /Applications/Ulanzi Studio.app/Contents/MacOS/NodeJS/node /Users/someone/Library/Application Support/Ulanzi/UlanziDeck/Plugins/com.ulanzi.windowMover.ulanziPlugin/plugin/app.js 127.0.0.1 3906 zh-CN 3.4.16",
-    "58650 /Applications/Ulanzi Studio.app/Contents/MacOS/NodeJS/node /Users/someone/Library/Application Support/Ulanzi/UlanziDeck/Plugins/me.iany.js.ulanziPlugin/plugin/main.js 127.0.0.1 3906 zh-CN 3.4.16",
-    "  777 bun src/aiusage.js --once",
-  ].join("\n");
-  expect(macPluginPids(ps)).toEqual([58650]);
-  expect(macPluginPids("")).toEqual([]);
-  const lsof = ["p58650", "f31", "n127.0.0.1:60206", "f32", "n*:60206", "p58651", "f9", "n[::1]:60133", "n127.0.0.1:0", "n127.0.0.1:70000"].join("\n");
-  expect(macListenPorts(lsof)).toEqual([60133, 60206]);
-  expect(macListenPorts("")).toEqual([]);
-});
-
-test.skipIf(process.platform !== "darwin")("macOS CLI refreshes at launch with --once and redirected stdout", async () => {
-  const { dir, requests } = await bridge((request, path) => Response.json(path === "/usage/refresh" ? fresh : { instances: snapshot }));
-  for (const args of [["--once"], ["--once", "--refresh"]]) {
-    requests.length = 0;
-    const run = await cli(dir, args);
-    expect(await run.child.exited).toBe(0);
-    await run.drained;
-    expect(await run.stderr).toBe("");
-    expect(run.output()).toContain(args.includes("--refresh") ? "85%" : "10%");
-    expect(requests).toEqual(args.includes("--refresh")
-      ? ["GET /usage/fetch", "POST /usage/refresh"] : ["GET /usage/fetch"]);
-  }
-});
-
 test.skipIf(process.platform !== "win32")("Minified Windows executable runs main and refreshes usage", async () => {
   let failed = false;
   const { dir, requests } = await bridge((request, path) => path === "/usage/refresh" && failed
@@ -319,7 +292,7 @@ test("Linux usage renders accounts, balances, missing values, and sorted limits"
       xai: { accounts: [{ limits: { weekly: null } }] },
     }
   };
-  const rows = Bun.stripANSI(formatTable(linuxInstances(data), Date.parse("2026-09-18T15:00:00Z")))
+  const rows = Bun.stripANSI(formatTable(niriInstances(data), Date.parse("2026-09-18T15:00:00Z")))
     .split("\n").map((line) => line.split(/ {2,}/));
   expect(rows).toEqual([
     ["Provider", "Limit", "Remaining", "Resets in", "Pace"],
@@ -446,14 +419,14 @@ test("pace is blank without a comparable window", () => {
   expect(formatTable([], now)).toBe("No AI usage buttons found.");
 });
 
-test("Linux usage rejects invalid payloads and accepts an empty provider map", () => {
+test("ulanzi-niri usage rejects invalid payloads and accepts an empty provider map", () => {
   for (const data of [null, {}, { providers: [] }, { providers: "invalid" }]) {
-    expect(() => linuxInstances(data)).toThrow("no providers object");
+    expect(() => niriInstances(data)).toThrow("no providers object");
   }
-  expect(linuxInstances({ providers: {} })).toEqual([]);
+  expect(niriInstances({ providers: {} })).toEqual([]);
 });
 
-test.skipIf(process.platform !== "linux")("Linux CLI uses JSON without touching the Windows cache and reports command failures", async () => {
+test.skipIf(process.platform !== "linux" && process.platform !== "darwin")("ulanzi-niri CLI uses JSON without touching the Windows cache and reports command failures", async () => {
   const dir = await mkdtemp(join(tmpdir(), "aiusage-test-"));
   try {
     await mkdir(join(dir, "aiusage"));
@@ -515,7 +488,7 @@ test("banked resets show count and earliest expiry on 7d rows only", () => {
       "opencode-go": { accounts: [{ reset_credits: 1, limits: { seven_day: { remaining_percent: 60 } } }] },
     }
   };
-  const output = formatTable(linuxInstances(data), now, { color: true });
+  const output = formatTable(niriInstances(data), now, { color: true });
   expect(output).toContain(`${Bun.color("yellow", "ansi-16m")}5d\x1b[0m`);
   expect(output).toContain(`${Bun.color("red", "ansi-16m")}2d\x1b[0m`);
   const rows = Bun.stripANSI(output).split("\n").map((line) => line.split(/ {2,}/));
@@ -527,7 +500,7 @@ test("banked resets show count and earliest expiry on 7d rows only", () => {
     ["OpenCode Go", "7d", "60%", "-", "-", "1"],
     ["xAI", "7d", "50%", "-", "-", "-"],
   ]);
-  expect(Bun.stripANSI(formatTable(linuxInstances({ providers: { claude: { accounts: [{ reset_credits: 3, reset_expiries: [day(9)], limits: { seven_day: { remaining_percent: 1 } } }] } } }), now)))
+  expect(Bun.stripANSI(formatTable(niriInstances({ providers: { claude: { accounts: [{ reset_credits: 3, reset_expiries: [day(9)], limits: { seven_day: { remaining_percent: 1 } } }] } } }), now)))
     .toEndWith("1%  -          -     3 (9d)");
   expect(formatTable([{ settings: { limit: "seven_day" }, usage: { remaining_percent: 50, reset_credits: 0 } }], now)).not.toContain("Banked");
 });

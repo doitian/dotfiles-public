@@ -3,7 +3,7 @@ import { $ } from "bun";
 import { mkdir, unlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
-import { localAppData, stateDir } from "./lib/env.js";
+import { localAppData } from "./lib/env.js";
 
 const LIMITS = {
   five_hour: "5h",
@@ -169,41 +169,6 @@ ConvertTo-Json -Compress -InputObject @($ports | Sort-Object -Unique)
   return ports;
 }
 
-export function macPluginPids(psOutput) {
-  return psOutput.split("\n")
-    .filter((line) => line.includes("/me.iany.js.ulanziPlugin/"))
-    .map((line) => Number.parseInt(line.trim(), 10))
-    .filter(Number.isInteger);
-}
-
-export function macListenPorts(lsofOutput) {
-  return [...new Set(lsofOutput.split("\n")
-    .filter((line) => line.startsWith("n"))
-    .map((line) => Number(line.slice(line.lastIndexOf(":") + 1)))
-    .filter((port) => Number.isInteger(port) && port > 0 && port <= 65535))].sort((a, b) => a - b);
-}
-
-async function findMacPorts() {
-  const ps = await $`ps -axww -o pid=,command=`.quiet().nothrow();
-  if (ps.exitCode !== 0) {
-    throw new Error(`Could not discover Ulanzi ports: ${ps.stderr.toString().trim()}`);
-  }
-  const pids = macPluginPids(ps.stdout.toString());
-  if (!pids.length) throw new Error(NO_PLUGIN);
-  const lsof = await $`lsof -nP -a -p ${pids.join(",")} -iTCP -sTCP:LISTEN -F n`.quiet().nothrow();
-  const ports = macListenPorts(lsof.stdout.toString());
-  if (!ports.length) {
-    // lsof exits 1 with empty output when the process has no listening socket.
-    const stderr = lsof.stderr.toString().trim();
-    throw new Error(lsof.exitCode !== 0 && stderr ? `Could not discover Ulanzi ports: ${stderr}` : NO_PLUGIN);
-  }
-  return ports;
-}
-
-function findPorts() {
-  return process.platform === "darwin" ? findMacPorts() : findWindowsPorts();
-}
-
 export async function readInstances(port) {
   const response = await fetch(`http://127.0.0.1:${port}/usage/fetch`, {
     headers: { "X-Ulanzi-Bridge": "1" },
@@ -254,7 +219,7 @@ function refreshedInstances(instances, data) {
   });
 }
 
-export async function createUsageReader(cachePath, discoverPorts = findPorts) {
+export async function createUsageReader(cachePath, discoverPorts = findWindowsPorts) {
   const cached = await Bun.file(cachePath).json().catch(() => null);
   let port = Number.isInteger(cached) && cached > 0 && cached <= 65535 ? cached : undefined;
   let freshUsage;
@@ -293,7 +258,7 @@ export async function createUsageReader(cachePath, discoverPorts = findPorts) {
   };
 }
 
-export function linuxInstances(data) {
+export function niriInstances(data) {
   const providers = data?.providers;
   if (!providers || typeof providers !== "object" || Array.isArray(providers)) {
     throw new Error("ulanzi-niri returned no providers object");
@@ -315,7 +280,7 @@ export function linuxInstances(data) {
   return instances;
 }
 
-export async function readLinuxInstances(refresh = false) {
+export async function readNiriInstances(refresh = false) {
   const args = refresh ? ["--refresh", "--json"] : ["--json"];
   const result = await $`ulanzi-niri ai-usage ${args}`.quiet().nothrow();
   if (result.exitCode !== 0) {
@@ -327,10 +292,10 @@ export async function readLinuxInstances(refresh = false) {
   } catch {
     throw new Error("ulanzi-niri returned invalid JSON");
   }
-  return linuxInstances(data);
+  return niriInstances(data);
 }
 
-async function refreshLinuxUsage() {
+async function refreshNiriUsage() {
   const result = await $`ulanzi-niri control refresh-ai-usage`.quiet().nothrow();
   if (result.exitCode !== 0) {
     throw new Error(`Could not refresh Ulanzi usage: ${result.stderr.toString().trim() || `ulanzi-niri exited with code ${result.exitCode}`}`);
@@ -359,15 +324,14 @@ Below 1× is a red ↓ (slow down); 1.5× or more on 7d and monthly windows is a
 to the top, other rows with a pace are dimmed, and balances and rows without a reset show -.
 Banked lists Claude and Codex 7d limit resets in reserve and the time until the earliest expires
 (red within 3d, yellow within 7d); the column appears only when some account has one.
-Windows/macOS: Ulanzi Studio AI usage plugin. Linux: ulanzi-niri ai-usage --json.`);
+Windows: Ulanzi Studio AI usage plugin. Linux/macOS: ulanzi-niri ai-usage --json.`);
     return;
   }
   let refresh;
-  if (process.platform === "linux") {
-    refresh = readLinuxInstances;
-  } else if (process.platform === "win32" || process.platform === "darwin") {
-    const base = process.platform === "win32" ? localAppData() : stateDir();
-    refresh = await createUsageReader(join(base, "aiusage", "port.json"));
+  if (process.platform === "linux" || process.platform === "darwin") {
+    refresh = readNiriInstances;
+  } else if (process.platform === "win32") {
+    refresh = await createUsageReader(join(localAppData(), "aiusage", "port.json"));
   } else {
     throw new Error(`Unsupported platform: ${process.platform}`);
   }
@@ -412,7 +376,7 @@ Windows/macOS: Ulanzi Studio AI usage plugin. Linux: ulanzi-niri ai-usage --json
     try {
       if (refreshRequested) {
         refreshRequested = false;
-        if (process.platform === "linux") await refreshLinuxUsage();
+        if (process.platform === "linux" || process.platform === "darwin") await refreshNiriUsage();
         else force = true;
       }
       output = formatTable(await refresh(force), Date.now(), values);
