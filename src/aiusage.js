@@ -281,16 +281,28 @@ export function niriInstances(data) {
 }
 
 export async function readNiriInstances(refresh = false) {
-  const args = refresh ? ["--refresh", "--json"] : ["--json"];
-  const result = await $`ulanzi-niri ai-usage ${args}`.quiet().nothrow();
-  if (result.exitCode !== 0) {
-    throw new Error(`Could not read Ulanzi usage: ${result.stderr.toString().trim() || `ulanzi-niri exited with code ${result.exitCode}`}`);
+  const run = async (args) => {
+    const result = await $`ulanzi-niri ai-usage ${args}`.quiet().nothrow();
+    const stdout = result.stdout.toString();
+    try {
+      return { result, data: JSON.parse(stdout) };
+    } catch {
+      if (result.exitCode !== 0) {
+        throw new Error(`Could not read Ulanzi usage: ${result.stderr.toString().trim() || `ulanzi-niri exited with code ${result.exitCode}`}`);
+      }
+      throw new Error("ulanzi-niri returned invalid JSON");
+    }
+  };
+  let { result, data } = await run(refresh ? ["--refresh", "--json"] : ["--json"]);
+  // The daemon has no cached snapshot and exits 1 with null after a restart until a fetch runs.
+  if (!refresh && result.exitCode !== 0 && data === null && !result.stderr.toString().trim()) {
+    ({ result, data } = await run(["--refresh", "--json"]));
   }
-  let data;
-  try {
-    data = JSON.parse(result.stdout.toString());
-  } catch {
-    throw new Error("ulanzi-niri returned invalid JSON");
+  if (result.exitCode !== 0) {
+    const providers = data?.providers;
+    if (!providers || typeof providers !== "object" || Array.isArray(providers)) {
+      throw new Error(`Could not read Ulanzi usage: ${result.stderr.toString().trim() || `ulanzi-niri exited with code ${result.exitCode}`}`);
+    }
   }
   return niriInstances(data);
 }

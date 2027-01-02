@@ -466,6 +466,12 @@ test.skipIf(process.platform !== "linux" && process.platform !== "darwin")("ulan
     const missing = await run("{}");
     expect(missing.exitCode).toBe(1);
     expect(missing.stderr).toContain("no providers object");
+    await Bun.write(executable, '#!/bin/sh\ncase "$*" in\n  "ai-usage --json") printf \'null\\n\'; exit 1;;\n  "ai-usage --refresh --json") printf \'{"providers":{"codex":{"accounts":[{"limits":{"seven_day":{"remaining_percent":39}}}]}}}\\n\';;\n  *) exit 99;;\nesac\n');
+    await chmod(executable, 0o755);
+    const cold = await run("");
+    expect(cold.exitCode).toBe(0);
+    expect(cold.stdout).toContain("39%");
+    expect(cold.stderr).toBe("");
   } finally {
     await removeDir(dir);
   }
