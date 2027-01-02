@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+src_dir="${XDG_STATE_HOME:-$HOME/.local/state}/usbreset-yubikey"
+src="$src_dir/usbreset-yubikey.c"
+bin="$src_dir/usbreset-yubikey"
+
+if [ ! -x "$bin" ] || [ ! -f "$src" ] || [ "$0" -nt "$bin" ]; then
+  if ! command -v clang >/dev/null; then
+    echo "usbreset-yubikey: clang not found; run: xcode-select --install" >&2
+    exit 1
+  fi
+  mkdir -p "$src_dir"
+  cat >"$src" <<'EOF'
+#include <stdio.h>
+#include <stdlib.h>
+#include <CoreFoundation/CoreFoundation.h>
+#include <IOKit/IOKitLib.h>
+#include <IOKit/IOCFPlugIn.h>
+#include <IOKit/usb/IOUSBLib.h>
+
+int main(int argc, char **argv) {
+    int vid = argc > 1 ? (int)strtol(argv[1], NULL, 16) : 0x1050;
+    int pid = argc > 2 ? (int)strtol(argv[2], NULL, 16) : 0x0407;
+    CFMutableDictionaryRef match = IOServiceMatching("IOUSBHostDevice");
+    CFMutableDictionaryRef prop = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    CFNumberRef v = CFNumberCreate(kCFAllocatorDefault, kCFNumberIntType, &vid);
+    CFNumberRef p = CFNumberCreate(kCFAllocatorDefault, kCFNumberIntType, &pid);
+    CFDictionarySetValue(prop, CFSTR("idVendor"), v);
+    CFDictionarySetValue(prop, CFSTR("idProduct"), p);
+    CFDictionarySetValue(match, CFSTR("IOPropertyMatch"), prop);
+    io_iterator_t it;
+    kern_return_t kr = IOServiceGetMatchingServices(kIOMainPortDefault, match, &it);
+    if (kr != KERN_SUCCESS) { fprintf(stderr, "match failed 0x%x\n", kr); return 1; }
+    io_service_t dev;
+    int done = 0;
+    while ((dev = IOIteratorNext(it))) {
+        IOCFPlugInInterface **plug = NULL; SInt32 score = 0;
+        kr = IOCreatePlugInInterfaceForService(dev, kIOUSBDeviceUserClientTypeID, kIOCFPlugInInterfaceID, &plug, &score);
+        if (kr != KERN_SUCCESS) { fprintf(stderr, "plug-in failed 0x%x\n", kr); IOObjectRelease(dev); continue; }
+        IOUSBDeviceInterface **usb = NULL;
+        HRESULT hr = (*plug)->QueryInterface(plug, CFUUIDGetUUIDBytes(kIOUSBDeviceInterfaceID500), (LPVOID*)&usb);
+        if (hr || !usb) { fprintf(stderr, "QI failed 0x%x\n", (unsigned)hr); }
+        else {
+            kr = (*usb)->USBDeviceOpenSeize(usb);
+            printf("USBDeviceOpenSeize -> 0x%x\n", kr);
+            kr = (*usb)->USBDeviceReEnumerate(usb, 0);
+            printf("USBDeviceReEnumerate -> 0x%x\n", kr);
+            (*usb)->Release(usb);
+            done = 1;
+        }
+        (*plug)->Release(plug);
+        IOObjectRelease(dev);
+        if (done) break;
+    }
+    IOObjectRelease(it);
+    return done ? 0 : 1;
+}
+EOF
+  clang -O2 -o "$bin.tmp" "$src" -framework IOKit -framework CoreFoundation
+  mv -f "$bin.tmp" "$bin"
+fi
+
+exec "$bin" "$@"

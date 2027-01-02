@@ -38,6 +38,21 @@ kill_agent() {
   gpg-connect-agent KILLAGENT /bye &>/dev/null || true
 }
 
+# macOS occasionally loses the YubiKey CCID slot (reader present, no card)
+# until the device is re-enumerated; a software USB reset recovers it.
+reset_card_reader() {
+  [ "$(uname -s)" = Darwin ] || return 0
+  gpg --card-status &>/dev/null && return 0
+  command -v usbreset-yubikey &>/dev/null || return 0
+  usbreset-yubikey >&2 || true
+  gpgconf --kill scdaemon &>/dev/null || true
+  local i
+  for i in {1..20}; do
+    gpg --card-status &>/dev/null && return 0
+    sleep 0.1
+  done
+}
+
 start_agent_sockets() {
   local unit
   while read -r unit; do
@@ -46,6 +61,8 @@ start_agent_sockets() {
     systemctl --user start "$unit" || { echo "fixauth: failed to start $unit" >&2; return 1; }
   done <<<"$(agent_socket_units)"
 }
+
+reset_card_reader || true
 
 # gpg-agent forks pinentry with its own environment, so exporting GPG_TTY
 # cannot override pinentry's backend choice. A terminal pinentry needs an agent
