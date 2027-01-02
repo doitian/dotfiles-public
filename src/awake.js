@@ -227,6 +227,18 @@ export function parseCardStatus(text) {
   return result;
 }
 
+export function parseCardSerial(text) {
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.startsWith("Reader:")) continue;
+    const fields = line.split(":");
+    for (let i = 0; i < fields.length - 1; i++) {
+      if (fields[i] === "AID" && fields[i + 1]) return fields[i + 1];
+    }
+  }
+  const match = text.match(/^Application ID\s+\.+:\s*([0-9A-Fa-f]+)/m);
+  return match ? match[1] : "";
+}
+
 export function parseGpgAgentCacheTtl(text) {
   const values = {};
   for (const line of text.split(/\r?\n/)) {
@@ -467,9 +479,28 @@ async function readCardStatus(env) {
     const stderr = result.stderr.toString().trim();
     throw new Error(`YubiKey not detected (gpg --card-status failed)${stderr ? `: ${stderr}` : ""}`);
   }
-  const card = parseCardStatus(result.text());
+  const output = result.text();
+  const card = parseCardStatus(output);
   if (!card.signature) throw new Error("YubiKey OpenPGP signature key is not configured");
-  return { gpg, card };
+  const serial = parseCardSerial(output);
+  if (!serial) throw new Error("YubiKey OpenPGP serial number not found");
+  return { gpg, card, serial };
+}
+
+async function checkCardPin(gpgConnect, serial, env, { timeoutMs = null } = {}) {
+  const result = await runCommand([gpgConnect, `SCD CHECKPIN ${serial}`, "/bye"], {
+    env,
+    timeoutMs,
+  });
+  if (result.timedOut) {
+    throw new Error(
+      `YubiKey PIN prompt timed out after ${Math.round(timeoutMs / 1000)}s; PIN was not entered`,
+    );
+  }
+  const output = `${result.stdout}${result.stderr}`.trim();
+  if (result.exitCode !== 0 || /\bERR\b/.test(output)) {
+    throw new Error(`YubiKey PIN check failed${output ? `: ${output}` : ""}`);
+  }
 }
 
 async function getGitConfig(env, key) {
@@ -594,9 +625,11 @@ export async function unlockAll({ log = () => { }, timeoutMs = null } = {}) {
   ensureGpgTty();
   const env = childEnv();
   const gpgconf = await ensureGpgAgent(env);
-  const { gpg, card } = await readCardStatus(env);
+  const gpgConnect = requireTool("gpg-connect-agent");
+  const { gpg, card, serial } = await readCardStatus(env);
 
   log("awake: unlocking YubiKey and gpg keys");
+  await checkCardPin(gpgConnect, serial, env, { timeoutMs });
   await signWith(gpg, card.signature, env, { timeoutMs });
 
   const gitKey = await getGitConfig(env, "user.signingkey");

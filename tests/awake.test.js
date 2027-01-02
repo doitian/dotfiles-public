@@ -8,6 +8,7 @@ import {
   inhibitorCommand,
   keepaliveSeconds,
   parseArgs,
+  parseCardSerial,
   parseCardStatus,
   parseGpgAgentCacheTtl,
   parseSshKeys,
@@ -16,6 +17,7 @@ import {
 
 const script = resolve(import.meta.dir, "../src/awake.js");
 const CARD_FPR = "0D7E3C932608C8B102F323DE5B9FE3F5E7668FED";
+const CARD_AID = "D2760001240100000006154285160000";
 
 test("parseArgs accepts defaults and explicit values", () => {
   expect(parseArgs([])).toEqual({ interval: null, duration: null, noAuth: false, help: false });
@@ -68,6 +70,13 @@ test("parseCardStatus reads fingerprints from colon output and text output", () 
     encryption: "A080D02A",
     authentication: "0E45B7A6",
   });
+});
+
+test("parseCardSerial reads AID from colon output and text output", () => {
+  const colon = `Reader:Yubico YubiKey OTP FIDO CCID:AID:${CARD_AID}:openpgp-card:\n`;
+  expect(parseCardSerial(colon)).toBe(CARD_AID);
+  expect(parseCardSerial(`Application ID ...: ${CARD_AID}\n`)).toBe(CARD_AID);
+  expect(parseCardSerial("no card")).toBe("");
 });
 
 test("parseGpgAgentCacheTtl prefers configured values and falls back to defaults", () => {
@@ -210,6 +219,7 @@ case "$1" in
       echo "card error" >&2
       exit 1
     fi
+    echo "Reader:Yubico YubiKey OTP FIDO CCID:AID:${CARD_AID}:openpgp-card:"
     echo "fpr:${CARD_FPR}:ENC:AUTH:"
     exit 0
     ;;
@@ -246,6 +256,9 @@ exit 0`,
     await stub(
       "gpg-connect-agent",
       `echo "gpg-connect-agent $*" >> "$AWAKE_TEST_LOG"
+case "$1" in
+  "SCD CHECKPIN ${CARD_AID}") echo "OK"; exit 0 ;;
+esac
 if [ "$2" = "GETINFO pid" ]; then
   if [ -f "$HOME/agent.dead" ] && [ ! -f "$HOME/agent.alive" ]; then
     echo "gpg-connect-agent: no gpg-agent running in this session" >&2
@@ -321,6 +334,7 @@ esac`,
       expect(calls).toContain("conf pinentry-program /bin/pinentry");
       expect(calls).not.toContain("conf max-cache-ttl 7200");
       expect(calls).toContain(`gpg --card-status --with-colons`);
+      expect(calls).toContain(`gpg-connect-agent SCD CHECKPIN ${CARD_AID} /bye`);
       expect(calls.filter((line) => line === `gpg --yes --pinentry-mode ask --local-user ${CARD_FPR} --detach-sign --output /dev/null`).length).toBeGreaterThanOrEqual(2);
       expect(calls).toContain(
         "gpg --yes --pinentry-mode ask --local-user TESTGITKEY --detach-sign --output /dev/null",
