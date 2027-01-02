@@ -22,8 +22,9 @@ Keep this machine awake and keep the YubiKey, gpg-agent and its SSH agent
 unlocked while running. On startup and periodically it signs test data with the
 YubiKey card key and git signing key, and performs an SSH agent sign/verify
 with every gpg-agent SSH key. While running, gpg-agent's max cache TTLs are
-temporarily extended (with a backup of gpg-agent.conf restored and gpg-agent
-stopped on exit) and gpg-agent is restarted.
+temporarily extended (with a backup of gpg-agent.conf restored on exit) and
+gpg-agent is restarted. The running gpg-agent is left alone on exit so unlocked
+keys remain cached until the agent next restarts.
 
 Options:
   -i, --interval SECONDS  Refresh interval (default: half the shortest gpg-agent TTL)
@@ -448,23 +449,6 @@ async function restartGpgAgent(env) {
   throw new Error("could not restart gpg-agent after extending its cache TTL");
 }
 
-function stopGpgAgentSync(env = childEnv()) {
-  const gpgconf = Bun.which("gpgconf");
-  if (!gpgconf) return;
-  Bun.spawnSync([gpgconf, "--kill", "gpg-agent"], {
-    env,
-    stdin: "ignore",
-    stdout: "ignore",
-    stderr: "ignore",
-  });
-}
-
-function restoreGpgAgentRuntimeSync(state) {
-  if (!state || !state.changed) return;
-  restoreGpgAgentConfigSync(state);
-  stopGpgAgentSync();
-}
-
 async function readCardStatus(env) {
   const gpg = requireTool("gpg");
   const gpgconf = requireTool("gpgconf");
@@ -684,7 +668,7 @@ export async function run(argv = process.argv.slice(2)) {
   let gpgLock = null;
   const cleanupSync = () => {
     stopInhibitorSync(inhibitor);
-    restoreGpgAgentRuntimeSync(gpgConfig);
+    restoreGpgAgentConfigSync(gpgConfig);
     releaseGpgAgentConfigLockSync(gpgLock);
   };
   const handlers = installSignalHandlers(cleanupSync);
@@ -729,7 +713,7 @@ export async function run(argv = process.argv.slice(2)) {
       await stopInhibitor(inhibitor);
     } finally {
       try {
-        restoreGpgAgentRuntimeSync(gpgConfig);
+        restoreGpgAgentConfigSync(gpgConfig);
       } finally {
         releaseGpgAgentConfigLockSync(gpgLock);
       }

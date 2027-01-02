@@ -312,24 +312,14 @@ esac`,
         process.platform === "darwin" ? "-d -i -m -s" : "--what=idle:sleep",
       );
       expect(calls).toContain("backup exists");
-      const kills = calls
-        .map((line, index) => (line === "gpgconf --kill gpg-agent" ? index : -1))
-        .filter((index) => index >= 0);
-      expect(kills.length).toBeGreaterThanOrEqual(2);
-      const startupKill = kills[0];
-      const restoreKill = kills.at(-1);
-      const startupConf = calls.slice(startupKill, restoreKill);
-      const restoredConf = calls.slice(restoreKill);
-      expect(startupConf).toContain(`conf default-cache-ttl ${EXTENDED_CACHE_TTL_SECONDS}`);
-      expect(startupConf).toContain(`conf default-cache-ttl-ssh ${EXTENDED_CACHE_TTL_SECONDS}`);
-      expect(startupConf).toContain(`conf max-cache-ttl ${EXTENDED_CACHE_TTL_SECONDS}`);
-      expect(startupConf).toContain(`conf max-cache-ttl-ssh ${EXTENDED_CACHE_TTL_SECONDS}`);
-      expect(startupConf).toContain("conf pinentry-program /bin/pinentry");
-      expect(startupConf).not.toContain("conf max-cache-ttl 7200");
-      expect(restoredConf).toContain("conf default-cache-ttl 600");
-      expect(restoredConf).toContain("conf max-cache-ttl 7200");
-      expect(restoredConf).toContain("conf max-cache-ttl-ssh 7200");
-      expect(restoredConf).not.toContain(`conf max-cache-ttl ${EXTENDED_CACHE_TTL_SECONDS}`);
+      const kills = calls.filter((line) => line === "gpgconf --kill gpg-agent");
+      expect(kills).toHaveLength(1);
+      expect(calls).toContain(`conf default-cache-ttl ${EXTENDED_CACHE_TTL_SECONDS}`);
+      expect(calls).toContain(`conf default-cache-ttl-ssh ${EXTENDED_CACHE_TTL_SECONDS}`);
+      expect(calls).toContain(`conf max-cache-ttl ${EXTENDED_CACHE_TTL_SECONDS}`);
+      expect(calls).toContain(`conf max-cache-ttl-ssh ${EXTENDED_CACHE_TTL_SECONDS}`);
+      expect(calls).toContain("conf pinentry-program /bin/pinentry");
+      expect(calls).not.toContain("conf max-cache-ttl 7200");
       expect(calls).toContain(`gpg --card-status --with-colons`);
       expect(calls.filter((line) => line === `gpg --yes --pinentry-mode ask --local-user ${CARD_FPR} --detach-sign --output /dev/null`).length).toBeGreaterThanOrEqual(2);
       expect(calls).toContain(
@@ -350,7 +340,7 @@ esac`,
     }
   }, 30000);
 
-  test("restores config and stops gpg-agent on SIGTERM", async () => {
+  test("restores config on SIGTERM while leaving gpg-agent running", async () => {
     await setup();
     try {
       const child = Bun.spawn([process.execPath, script, "--duration", "30", "--interval", "1"], {
@@ -374,14 +364,7 @@ esac`,
       child.kill("SIGTERM");
       expect(await child.exited).toBe(143);
       const calls = (await readFile(log, "utf8")).trim().split("\n");
-      const kills = calls
-        .map((line, index) => (line === "gpgconf --kill gpg-agent" ? index : -1))
-        .filter((index) => index >= 0);
-      expect(kills.length).toBeGreaterThanOrEqual(2);
-      const restoredConf = calls.slice(kills.at(-1));
-      expect(restoredConf).toContain("conf default-cache-ttl 600");
-      expect(restoredConf).toContain("conf max-cache-ttl 7200");
-      expect(restoredConf).not.toContain(`conf max-cache-ttl ${EXTENDED_CACHE_TTL_SECONDS}`);
+      expect(calls.filter((line) => line === "gpgconf --kill gpg-agent")).toHaveLength(1);
       expect(await readFile(gpgConfig, "utf8")).toBe(originalGpgConfig);
       expect(await Bun.file(gpgBackup).exists()).toBe(false);
       expect(await Bun.file(`${gpgConfig}.awake-lock`).exists()).toBe(false);
